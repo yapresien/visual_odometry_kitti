@@ -1,4 +1,8 @@
-mkdir build && cd build
-cmake .. -DOpenCV_DIR=/usr/local/lib/cmake/opencv4
-make -j$(nproc)
-./kitti_vo_ocl
+#!/bin/bash
+set -e
+
+rm -rf build
+
+cmake -S . -B build
+
+cmake --build build -j$(nproc)

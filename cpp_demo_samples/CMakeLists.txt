@@ -7,14 +7,33 @@ set(CMAKE_BUILD_TYPE Release)
 
 find_package(OpenCV REQUIRED)
 find_package(OpenCL REQUIRED)
-
-include_directories(${OpenCV_INCLUDE_DIRS}
-    /home/master/myspace/projects/visual_odometry_kitti/cpp_demo_samples/cl_sgbm
-)
-
 find_package(Threads REQUIRED)
 
-add_executable(kitti_vo main.cpp 
-    /home/master/myspace/projects/visual_odometry_kitti/cpp_demo_samples/cl_sgbm/sgbm_opencl.cpp
+include(CheckIncludeFileCXX)
+
+check_include_file_cxx(
+    opencv2/cudafeatures2d.hpp
+    HAVE_OPENCV_CUDAFEATURES2D
 )
-target_link_libraries(kitti_vo ${OpenCV_LIBS} ${OpenCL_LIBRARIES} OpenCL::OpenCL Threads::Threads)
+
+
+if(HAVE_OPENCV_CUDAFEATURES2D)
+    include_directories(${OpenCV_INCLUDE_DIRS}  
+                        ${CMAKE_CURRENT_SOURCE_DIR}
+                        /usr/include
+                        )
+    add_executable(kitti_vo_cuda main_cuda.cpp )
+    target_link_libraries(kitti_vo_cuda ${OpenCV_LIBS} Threads::Threads)
+    target_compile_definitions(
+        sgbm_opencl
+        PRIVATE
+        HAVE_OPENCV_CUDAFEATURES2D=1
+    )
+
+    target_compile_definitions(
+        sgbm_opencl_gtest
+        PRIVATE
+        HAVE_OPENCV_CUDAFEATURES2D=1
+    )
+endif()
+add_subdirectory(opencl_sgbm)
