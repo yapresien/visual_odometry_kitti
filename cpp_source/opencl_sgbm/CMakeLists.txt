@@ -107,6 +107,17 @@ if(SGBM_ENABLE_HIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/hip_sgbm.hip")
       target_compile_options(hip_sgbm_profile PRIVATE $<$<CONFIG:Release>:-O3 -DNDEBUG>)
       list(APPEND INSTALL_TARGETS hip_sgbm_profile)
     endif()
+
+    # ─── Alias: hip_sgbm_kitti → opencl_sgbm_kitti --hip ─────────────────────────
+    set(HIP_KITTI_WRAPPER "${CMAKE_CURRENT_BINARY_DIR}/hip_sgbm_kitti")
+
+    file(GENERATE
+        OUTPUT  "${HIP_KITTI_WRAPPER}"
+        CONTENT "#!/bin/sh\nexec \"$<TARGET_FILE:opencl_sgbm_kitti>\" --hip \"$@\"\n"
+        FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+                        GROUP_READ GROUP_EXECUTE
+                        WORLD_READ WORLD_EXECUTE
+    )    
   else()
     message(WARNING "SGBM_ENABLE_HIP=ON but ROCm clang++ or libamdhip64 not found; skipping HIP target.")
   endif()
@@ -122,12 +133,16 @@ target_compile_definitions(opencl_sgbm_profile PRIVATE OPENCL_TARGET_VERSION=${O
 option(OPENCL_KITTI_DEMO_RUN "Build KITTI dataset demo run" ON)
 if(OPENCL_KITTI_DEMO_RUN)
   find_package(OpenCV REQUIRED)
-  add_executable(opencl_sgbm_kitti
-    demo/kitti_dataset_demo.cpp
-  )
-  target_link_libraries(opencl_sgbm_kitti PRIVATE opencl_sgbm::opencl_sgbm hip_sgbm::hip_sgbm  ${OpenCV_LIBS} Threads::Threads)
-  target_compile_options(opencl_sgbm_kitti PRIVATE $<$<CONFIG:Release>:-O3 -DNDEBUG>)
-  target_compile_definitions(opencl_sgbm_kitti PRIVATE OPENCL_TARGET_VERSION=${OPENCL_TARGET_VERSION})
+
+  if(OPENCL_KITTI_DEMO_RUN)
+    find_package(OpenCV REQUIRED)
+    add_executable(opencl_sgbm_kitti demo/kitti_dataset_demo.cpp)
+    target_link_libraries(opencl_sgbm_kitti PRIVATE opencl_sgbm::opencl_sgbm hip_sgbm::hip_sgbm ${OpenCV_LIBS} Threads::Threads)
+    target_compile_options(opencl_sgbm_kitti PRIVATE $<$<CONFIG:Release>:-O3 -DNDEBUG>)
+    target_compile_definitions(opencl_sgbm_kitti PRIVATE OPENCL_TARGET_VERSION=${OPENCL_TARGET_VERSION})
+
+    list(APPEND INSTALL_TARGETS opencl_sgbm_kitti)   # ← ADD THIS
+  endif()
 endif()
 
 option(OPENCL_SGBM_BUILD_TESTS "Build GoogleTest unit and benchmark suites" ON)
@@ -226,6 +241,11 @@ install(EXPORT opencl_sgbmTargets
   NAMESPACE opencl_sgbm::
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/opencl_sgbm
 )
+if(OPENCL_KITTI_DEMO_RUN AND TARGET opencl_sgbm_kitti)
+    install(PROGRAMS "${HIP_KITTI_WRAPPER}"
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
+endif()
 
 write_basic_package_version_file(
   "${CMAKE_CURRENT_BINARY_DIR}/opencl_sgbmConfigVersion.cmake"

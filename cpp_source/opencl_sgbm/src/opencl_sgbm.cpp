@@ -171,17 +171,25 @@ std::string OpenClSgbm::buildCompilerOptions(const DeviceSpecs& specs, const Tun
   return opts.str();
 }
 void OpenClSgbm::buildProgram(const std::vector<std::string>& clFilePaths) {
-  std::string kernelSource;
-  for (const auto& clFilePath : clFilePaths) {
-    std::ifstream file(clFilePath);
-    if (!file.is_open()) {
-      throw std::runtime_error("Failed to open kernel file: " + clFilePath);
+std::string kernelSource;
+for (const auto& clFilePath : clFilePaths) {
+    std::string path = clFilePath;
+    std::ifstream file(path);
+
+#ifdef OPENCL_SGBM_SOURCE_KERNEL_PATH
+    if (!file) {
+        std::ifstream fb(OPENCL_SGBM_SOURCE_KERNEL_PATH);
+        if (fb) { file.swap(fb); path = OPENCL_SGBM_SOURCE_KERNEL_PATH; }
     }
+#endif
+
+    if (!file) throw std::runtime_error("Failed to open kernel file: " + path);
+
     std::stringstream ss;
     ss << file.rdbuf();
     kernelSource += ss.str();
     kernelSource += "\n";
-  }
+}
 
   std::string buildOpts = KernelLanguageOption();
   const auto cflags = buildCompilerOptions(specs_, tuningConfig_, numDisparities_);
