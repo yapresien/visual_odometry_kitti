@@ -17,6 +17,7 @@
 
 
 #include "opencl_sgbm/opencl_sgbm.h"
+#include "hip_sgbm/hip_sgbm.h"
 
 
 namespace fs = std::filesystem;
@@ -153,12 +154,16 @@ private:
 // Pipeline
 // ═══════════════════════════════════════════════════════════════════════════
 int main(int argc, char** argv) {
-    bool useOcl = true;
+     bool useOcl = true;
+    bool useHip = false;
     std::string seqDirCli;
+
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--no-ocl") {
             useOcl = false;
+        } else if (arg == "--hip") {
+            useHip = true;
         } else if (arg.rfind("--kitti-seqdir=", 0) == 0) {
             seqDirCli = arg.substr(15);
         } else if (arg == "--kitti-seqdir" && i + 1 < argc) {
@@ -234,7 +239,22 @@ int main(int argc, char** argv) {
     if (prev_l_mat.empty()) { std::cerr << "[ERR] cannot read frame 0\n"; return 1; }
     int h = prev_l_mat.rows, w = prev_l_mat.cols;
 
-    // ── Stereo matcher (OpenCL SGBM when --no-ocl is not set, CPU fallback) ─
+    const int dsFactor = 2;  // 2x downsampled (~9.8 ms GPU stereo, 1.26% drift)
+    std::unique_ptr<HipSgbm> hip_sgbm;
+    HipSgbmParams hip_params;
+    hip_params.minDisparity = 0;
+    hip_params.blockSize = BLOCK_SIZE;
+    hip_params.P1 = P1_SGBM;
+    hip_params.P2 = P2_SGBM;
+    hip_params.preFilterCap = 63;
+    hip_params.uniquenessRatio = UNIQUENESS;
+    hip_params.speckleWindowSize = 100;
+    hip_params.speckleRange = 2;
+    hip_params.disp12MaxDiff = 1;
+    hip_params.invalidDisparity = -1.0f;
+    hip_params.sgmPaths = 5;
+    hip_params.downsampleFactor = dsFactor;
+
     std::unique_ptr<OpenClSgbm> cl_sgbm;
     ClSgbmParams cl_params;
     cl_params.minDisparity = 0;
@@ -247,20 +267,20 @@ int main(int argc, char** argv) {
     cl_params.speckleRange = 2;
     cl_params.disp12MaxDiff = 1;
     cl_params.invalidDisparity = -1.0f;
-    const int dsFactor = 2;  // 1 = full-res (1.20% drift), 2 = half-res (~6-8 ms stereo)
+    cl_params.sgmPaths = 5;
     cl_params.downsampleFactor = dsFactor;
-    cl_params.sgmPaths = 5;  // At 1/2 res, 5-path runs in ~5 ms with full diagonal support!
-    
+
     cv::Ptr<cv::StereoSGBM> cpu_sgbm;
-    if (useOcl && cv::ocl::haveOpenCL()) {
-        cl_sgbm = std::make_unique<OpenClSgbm>(
-           w / dsFactor, h / dsFactor, NUM_DISP / dsFactor);
+    if (useHip) {
+        hip_sgbm = std::make_unique<HipSgbm>(w / dsFactor, h / dsFactor, NUM_DISP / dsFactor);
+        std::cout << "[HIP] device=" << hip_sgbm->deviceSpecs().deviceName
+                  << " arch=" << hip_sgbm->deviceSpecs().gcnArchName << "\n";
+    } else if (useOcl && cv::ocl::haveOpenCL()) {
+        cl_sgbm = std::make_unique<OpenClSgbm>(w / dsFactor, h / dsFactor, NUM_DISP / dsFactor);
     } else {
         cpu_sgbm = cv::StereoSGBM::create(
-            0, NUM_DISP, BLOCK_SIZE,
-            P1_SGBM, P2_SGBM,
-            1, 63, UNIQUENESS, 100, 32,
-            cv::StereoSGBM::MODE_SGBM_3WAY);
+            0, NUM_DISP, BLOCK_SIZE, P1_SGBM, P2_SGBM,
+            1, 63, UNIQUENESS, 100, 32, cv::StereoSGBM::MODE_SGBM_3WAY);
     }
 
 
@@ -338,16 +358,21 @@ int main(int argc, char** argv) {
         // ── stereo (OpenCL SGBM -> CV_32F directly for PnP, or CPU fallback) ──
         t = Clock::now();
         cv::Mat disp_float;
-        std::vector<float> cl_disp_buf;
-        if (cl_sgbm) {
+        std::vector<float> disp_buf;
+        if (hip_sgbm || cl_sgbm) {
             if (!prev_l_mat.isContinuous()) prev_l_mat = prev_l_mat.clone();
             if (!prev_r_mat.isContinuous()) prev_r_mat = prev_r_mat.clone();
             std::memcpy(rawL.data(), prev_l_mat.data, nPix);
             std::memcpy(rawR.data(), prev_r_mat.data, nPix);
 
-            ClSgbmTimings cl_t;
-            cl_sgbm->compute(rawL, rawR, cl_params, cl_disp_buf, cl_t);
-            disp_float = cv::Mat(h, w, CV_32F, cl_disp_buf.data());
+            if (hip_sgbm) {
+                HipSgbmTimings hip_t;
+                hip_sgbm->compute(rawL, rawR, hip_params, disp_buf, hip_t);
+            } else {
+                ClSgbmTimings cl_t;
+                cl_sgbm->compute(rawL, rawR, cl_params, disp_buf, cl_t);
+            }
+            disp_float = cv::Mat(h, w, CV_32F, disp_buf.data());
         } else {
             cv::Mat disp16;
             cpu_sgbm->compute(prev_l_mat, prev_r_mat, disp16);
