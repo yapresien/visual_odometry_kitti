@@ -44,7 +44,7 @@ target_compile_options(opencl_sgbm PRIVATE
 )
 
 target_compile_definitions(opencl_sgbm PUBLIC
-  OPENCL_SGBM_DEFAULT_KERNEL_PATH="${CMAKE_INSTALL_PREFIX}/share/opencl_sgbm/opencl_sgbm.cl"
+  OPENCL_SGBM_DEFAULT_KERNEL_PATH="/usr/share/opencl_sgbm/opencl_sgbm.cl"
   OPENCL_SGBM_SOURCE_KERNEL_PATH="${CMAKE_CURRENT_SOURCE_DIR}/kernels/opencl_sgbm.cl"
   OPENCL_TARGET_VERSION=${OPENCL_TARGET_VERSION}
 )
@@ -253,4 +253,12 @@ set(CPACK_PACKAGE_CONTACT "Anshul Yadav <er.anshulyadav@gmail.com>")
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Anshul Yadav <er.anshulyadav@gmail.com>")
 set(CPACK_GENERATOR "TGZ;DEB")
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "ocl-icd-libopencl1 | libopencl1")
+
+# Package layout: install into /usr instead of /usr/local
+set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+
+# Ensure the configuration is generated into the subproject's binary directory
+set(CPACK_OUTPUT_CONFIG_FILE "${CMAKE_CURRENT_BINARY_DIR}/CPackConfig.cmake")
+
+unset(CPack_CMake_INCLUDED)
 include(CPack)
