@@ -252,7 +252,7 @@ int main(int argc, char** argv) {
     hip_params.speckleRange = 2;
     hip_params.disp12MaxDiff = 1;
     hip_params.invalidDisparity = -1.0f;
-    hip_params.sgmPaths = 5;
+    hip_params.sgmPaths = 8;
     hip_params.downsampleFactor = dsFactor;
 
     std::unique_ptr<OpenClSgbm> cl_sgbm;
@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
     cl_params.speckleRange = 2;
     cl_params.disp12MaxDiff = 1;
     cl_params.invalidDisparity = -1.0f;
-    cl_params.sgmPaths = 5;
+    cl_params.sgmPaths = 8;
     cl_params.downsampleFactor = dsFactor;
 
     cv::Ptr<cv::StereoSGBM> cpu_sgbm;
