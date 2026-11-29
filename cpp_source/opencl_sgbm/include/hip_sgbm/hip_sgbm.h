@@ -1,8 +1,8 @@
 // =============================================================================
 // Project     : hip_sgbm — Hardware-Agnostic ROCm HIP Semi-Global Block Matching
 // File        : hip_sgbm.h
-// Author      : <Your Name> <<your.email@example.com>>
-// Created     : 2026-11-28
+// Author      : Anshul Yadav <er.anshulyadav@gmail.com>
+// Created     : 2026-11-29
 // License     : MIT (SPDX-License-Identifier: MIT)
 // Description : Native ROCm HIP / CUDA-portable SGBM stereo matching library.
 // =============================================================================
@@ -46,7 +46,9 @@ struct HipSgbmParams {
   int disp12MaxDiff = 1;
   float invalidDisparity = -1.0f;
   int sgmPaths = 5;          // 3 = 3-way, 4 = 4-path, 5 = MODE_SGBM, 8 = MODE_HH
-  int downsampleFactor = 1;  // 1 = full-res, 2 = 2x downsampled (~6-10 ms on APUs)
+  int downsampleFactor = 1;  // 1 = full-res, 2 = 2x downsampled
+  int outputWidth = 0;       // Optional exact output width when downsampleFactor == 2 (e.g. 1241)
+  int outputHeight = 0;      // Optional exact output height when downsampleFactor == 2 (e.g. 376)
 };
 
 class HipSgbm {
@@ -86,7 +88,10 @@ class HipSgbm {
   int deviceId_ = 0;
 
   HipDeviceSpecs specs_;
-  void* stream_ = nullptr;  // hipStream_t
+  void* stream_ = nullptr;     // hipStream_t
+  void* graphExec_ = nullptr;  // hipGraphExec_t
+  bool hasCachedParams_ = false;
+  HipSgbmParams cachedParams_{};
 
   // Device buffers
   uint8_t* dFullRawL_ = nullptr;

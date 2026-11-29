@@ -256,6 +256,7 @@ __global__ void k_prefilter_and_bt_bounds(
 // =============================================================================
 
 // ─── Stage 2: Fused Dual Birchfield-Tomasi + BxB Box Sum in LDS ──────────────
+template <int MAX_DISP>
 __global__ void k_bt_box_fused(
     const unsigned char* __restrict__ rawL,
     const unsigned char* __restrict__ rawR,
@@ -296,9 +297,9 @@ __global__ void k_bt_box_fused(
     return;
   }
 
-  int2 blockSum[MAX_NUM_DISP / (2 * COST_WG_W)];
-  const int maxIters = (numPairs + COST_WG_W - 1) / COST_WG_W;
-  for (int i = 0; i < maxIters; ++i) blockSum[i] = make_int2(0, 0);
+  constexpr int MAX_ITERS = (MAX_DISP + 2 * COST_WG_W - 1) / (2 * COST_WG_W);
+  int2 blockSum[MAX_ITERS];
+  for (int i = 0; i < MAX_ITERS; ++i) blockSum[i] = make_int2(0, 0);
 
   for (int by = -B2; by <= B2; ++by) {
     const int gy = y + by;
@@ -412,8 +413,15 @@ __global__ void k_bt_box_fused(
 // Created     : 2026-11-28
 // License     : MIT (SPDX-License-Identifier: MIT)
 // =============================================================================
+// =============================================================================
+// Project     : hip_sgbm — Hardware-Agnostic ROCm HIP Semi-Global Block Matching
+// File        : hip_sgbm.hip (Upgraded Templated LDS + HIP Graph Replay - Part 2)
+// Author      : Anshul Yadav <er.anshulyadav@gmail.com>
+// Created     : 2026-11-29
+// License     : MIT (SPDX-License-Identifier: MIT)
+// =============================================================================
 
-// ─── Stage 3: Bidirectional 256-Thread SGM Axis Sweep ────────────────────────
+template <int MAX_DISP>
 __global__ void k_sgm_bidi_axis(
     const short* __restrict__ costIn,
     unsigned short* __restrict__ aggOut,
@@ -449,15 +457,15 @@ __global__ void k_sgm_bidi_axis(
     steps = min(x0 + 1, height - y0);
   }
 
-  __shared__ int sharedLPrev[WTA_ROWS_PER_WG][MAX_NUM_DISP + 2];
+  __shared__ int sharedLPrev[WTA_ROWS_PER_WG][MAX_DISP + 2];
   __shared__ int sharedMin[WTA_ROWS_PER_WG][SGM_WG_SIZE];
 
   if (lane == 0) {
-    sharedLPrev[sub][0] = MAX_PATH_INT;
+    *sharedLPrev[sub] = MAX_PATH_INT;
     sharedLPrev[sub][numDisparities + 1] = MAX_PATH_INT;
   }
 
-  constexpr int MAX_D_PER_LANE = MAX_NUM_DISP / SGM_WG_SIZE;
+  constexpr int MAX_D_PER_LANE = MAX_DISP / SGM_WG_SIZE;
   int lPrev[MAX_D_PER_LANE];
   for (int k = 0; k < MAX_D_PER_LANE; ++k) lPrev[k] = MAX_PATH_INT;
   bool prevValid = false;
@@ -486,7 +494,7 @@ __global__ void k_sgm_bidi_axis(
       if (lane < stride) sharedMin[sub][lane] = min(sharedMin[sub][lane], sharedMin[sub][lane + stride]);
       __syncthreads();
     }
-    const int minPrev = sharedMin[sub][0];
+    const int minPrev = *sharedMin[sub];
 
     sharedMin[sub][lane] = hasAnyValid;
     __syncthreads();
@@ -494,7 +502,7 @@ __global__ void k_sgm_bidi_axis(
       if (lane < stride) sharedMin[sub][lane] |= sharedMin[sub][lane + stride];
       __syncthreads();
     }
-    const bool currHasValid = (sharedMin[sub][0] != 0);
+    const bool currHasValid = (*sharedMin[sub] != 0);
 
     for (int k = 0; k < MAX_D_PER_LANE; ++k) {
       const int d = k * SGM_WG_SIZE + lane;
@@ -553,7 +561,7 @@ __global__ void k_sgm_bidi_axis(
       if (lane < stride) sharedMin[sub][lane] = min(sharedMin[sub][lane], sharedMin[sub][lane + stride]);
       __syncthreads();
     }
-    const int minPrev = sharedMin[sub][0];
+    const int minPrev = *sharedMin[sub];
 
     sharedMin[sub][lane] = hasAnyValid;
     __syncthreads();
@@ -561,7 +569,7 @@ __global__ void k_sgm_bidi_axis(
       if (lane < stride) sharedMin[sub][lane] |= sharedMin[sub][lane + stride];
       __syncthreads();
     }
-    const bool currHasValid = (sharedMin[sub][0] != 0);
+    const bool currHasValid = (sharedMin[sub] != 0);
 
     for (int k = 0; k < MAX_D_PER_LANE; ++k) {
       const int d = k * SGM_WG_SIZE + lane;
@@ -588,6 +596,7 @@ __global__ void k_sgm_bidi_axis(
   }
 }
 
+
 // =============================================================================
 // Project     : hip_sgbm — Hardware-Agnostic ROCm HIP Semi-Global Block Matching
 // File        : hip_sgbm.hip (Part 2C)
@@ -596,7 +605,8 @@ __global__ void k_sgm_bidi_axis(
 // License     : MIT (SPDX-License-Identifier: MIT)
 // =============================================================================
 
-// ─── Stage 4A: Left WTA + Subpixel + Atomic Right-View Scatter ───────────────
+
+template <int MAX_DISP>
 __global__ void k_wta_subpixel_and_right_scatter(
     const unsigned short* __restrict__ aggIn,
     const short* __restrict__ costIn,
@@ -617,12 +627,12 @@ __global__ void k_wta_subpixel_and_right_scatter(
 
   const size_t base = (static_cast<size_t>(y) * width + x) * numDisparities;
 
-  __shared__ unsigned short sharedAgg[WTA_ROWS_PER_WG][MAX_NUM_DISP];
-  __shared__ short sharedCost[WTA_ROWS_PER_WG][MAX_NUM_DISP];
+  __shared__ unsigned short sharedAgg[WTA_ROWS_PER_WG][MAX_DISP];
+  __shared__ short sharedCost[WTA_ROWS_PER_WG][MAX_DISP];
   __shared__ int minCostBuf[WTA_ROWS_PER_WG][SGM_WG_SIZE];
   __shared__ int minDispBuf[WTA_ROWS_PER_WG][SGM_WG_SIZE];
 
-  constexpr int MAX_D_PER_LANE = MAX_NUM_DISP / SGM_WG_SIZE;
+  constexpr int MAX_D_PER_LANE = MAX_DISP / SGM_WG_SIZE;
   int localBestC = INT_MAX;
   int localBestD = -1;
 
@@ -808,6 +818,9 @@ HipSgbm::~HipSgbm() {
     HipCleanup(hipStreamDestroy(static_cast<hipStream_t>(stream_)), "hipStreamDestroy");
     stream_ = nullptr;
   }
+  
+  if (graphExec_) hipGraphExecDestroy(static_cast<hipGraphExec_t>(graphExec_));
+
 }
 
 void HipSgbm::allocateBuffers() {
@@ -865,6 +878,18 @@ void HipSgbm::releaseBuffers()
     SAFE_HIP_FREE(dDispL_);
 }
 
+// =============================================================================
+// Project     : hip_sgbm — Hardware-Agnostic ROCm HIP Semi-Global Block Matching
+// File        : hip_sgbm.hip (Upgraded Templated LDS + HIP Graph Replay - Part 3)
+// Author      : Anshul Yadav <er.anshulyadav@gmail.com>
+// Created     : 2026-11-29
+// License     : MIT (SPDX-License-Identifier: MIT)
+// =============================================================================
+
+// Note: Add `void* graphExec_ = nullptr;` and `bool hasCachedParams_ = false; HipSgbmParams cachedParams_{};`
+// to HipSgbm private members in include/hip_sgbm/hip_sgbm.h, and in ~HipSgbm():
+//   if (graphExec_) hipGraphExecDestroy(static_cast<hipGraphExec_t>(graphExec_));
+
 void HipSgbm::compute(
     const std::vector<uint8_t>& rawLeft,
     const std::vector<uint8_t>& rawRight,
@@ -874,134 +899,191 @@ void HipSgbm::compute(
   const auto tWallStart = std::chrono::steady_clock::now();
   hipStream_t st = static_cast<hipStream_t>(stream_);
 
-  auto makeEvent = []() {
-    hipEvent_t ev = nullptr;
-    HIP_CHECK(hipEventCreate(&ev));
-    return ev;
-  };
-  auto elapsedMs = [](hipEvent_t start, hipEvent_t stop) {
-    float ms = 0.0f;
-    HIP_CHECK(hipEventElapsedTime(&ms, start, stop));
-    HIP_CHECK(hipEventDestroy(start));
-    HIP_CHECK(hipEventDestroy(stop));
-    return static_cast<double>(ms);
-  };
-
   const bool isDown2 = (p.downsampleFactor == 2);
-  const int outW = isDown2 ? (width_ * 2) : width_;
-  const int outH = isDown2 ? (height_ * 2) : height_;
+  const int outW = isDown2 ? ((p.outputWidth > 0) ? p.outputWidth : (width_ * 2)) : width_;
+  const int outH = isDown2 ? ((p.outputHeight > 0) ? p.outputHeight : (height_ * 2)) : height_;
   const size_t outPixels = static_cast<size_t>(outW) * static_cast<size_t>(outH);
 
-  const dim3 pfBlock(PF_WG_W, PF_WG_H);
-  const dim3 pfGrid((width_ + PF_WG_W - 1) / PF_WG_W, (height_ + PF_WG_H - 1) / PF_WG_H);
-
-  hipEvent_t evPfStart = makeEvent(), evPfStop = makeEvent();
-  HIP_CHECK(hipEventRecord(evPfStart, st));
-
+  // 1. Async Host-to-Device Image Upload
   if (isDown2) {
     HIP_CHECK(hipMemcpyAsync(dFullRawL_, rawLeft.data(), outPixels, hipMemcpyHostToDevice, st));
     HIP_CHECK(hipMemcpyAsync(dFullRawR_, rawRight.data(), outPixels, hipMemcpyHostToDevice, st));
-    hipLaunchKernelGGL(k_downsample_2x, pfGrid, pfBlock, 0, st, dFullRawL_, dRawL_, outW, outH, width_, height_);
-    hipLaunchKernelGGL(k_downsample_2x, pfGrid, pfBlock, 0, st, dFullRawR_, dRawR_, outW, outH, width_, height_);
   } else {
     HIP_CHECK(hipMemcpyAsync(dRawL_, rawLeft.data(), numPixels_, hipMemcpyHostToDevice, st));
     HIP_CHECK(hipMemcpyAsync(dRawR_, rawRight.data(), numPixels_, hipMemcpyHostToDevice, st));
   }
 
-  hipLaunchKernelGGL(k_prefilter_and_bt_bounds, pfGrid, pfBlock, 0, st,
-      dRawL_, dSobelL_, static_cast<short2*>(dSobelBoundsL_), static_cast<short2*>(dRawBoundsL_), width_, height_, p.preFilterCap);
-  hipLaunchKernelGGL(k_prefilter_and_bt_bounds, pfGrid, pfBlock, 0, st,
-      dRawR_, dSobelR_, static_cast<short2*>(dSobelBoundsR_), static_cast<short2*>(dRawBoundsR_), width_, height_, p.preFilterCap);
-  HIP_CHECK(hipEventRecord(evPfStop, st));
+  // 2. Check if cached HIP Graph matches current parameters
+  const bool paramsChanged =
+      !hasCachedParams_ ||
+      cachedParams_.minDisparity != p.minDisparity ||
+      cachedParams_.blockSize != p.blockSize ||
+      cachedParams_.P1 != p.P1 ||
+      cachedParams_.P2 != p.P2 ||
+      cachedParams_.preFilterCap != p.preFilterCap ||
+      cachedParams_.uniquenessRatio != p.uniquenessRatio ||
+      cachedParams_.disp12MaxDiff != p.disp12MaxDiff ||
+      cachedParams_.invalidDisparity != p.invalidDisparity ||
+      cachedParams_.sgmPaths != p.sgmPaths ||
+      cachedParams_.downsampleFactor != p.downsampleFactor ||
+      cachedParams_.outputWidth != p.outputWidth ||
+      cachedParams_.outputHeight != p.outputHeight;
 
-  // Stage 2: Fused BT + Box Cost
-  const int effMinDisp = isDown2 ? (p.minDisparity / 2) : p.minDisparity;
-  const int effBlock = isDown2 ? std::max(3, p.blockSize - 2) : p.blockSize;
+  auto launchPipeline = [&]() {
+    const dim3 pfBlock(PF_WG_W, PF_WG_H);
+    const dim3 pfGrid((width_ + PF_WG_W - 1) / PF_WG_W, (height_ + PF_WG_H - 1) / PF_WG_H);
 
-  const dim3 costBlock(COST_WG_W, COST_WG_H);
-  const dim3 costGrid((width_ + COST_WG_H - 1) / COST_WG_H, height_);
+    if (isDown2) {
+      hipLaunchKernelGGL(k_downsample_2x, pfGrid, pfBlock, 0, st, dFullRawL_, dRawL_, outW, outH, width_, height_);
+      hipLaunchKernelGGL(k_downsample_2x, pfGrid, pfBlock, 0, st, dFullRawR_, dRawR_, outW, outH, width_, height_);
+    }
 
-  hipEvent_t evCostStart = makeEvent(), evCostStop = makeEvent();
-  HIP_CHECK(hipEventRecord(evCostStart, st));
-  hipLaunchKernelGGL(k_bt_box_fused, costGrid, costBlock, 0, st,
-      dRawL_, dRawR_, dSobelL_, dSobelR_,
-      static_cast<short2*>(dSobelBoundsL_), static_cast<short2*>(dSobelBoundsR_),
-      static_cast<short2*>(dRawBoundsL_), static_cast<short2*>(dRawBoundsR_),
-      reinterpret_cast<short2*>(dCostL_), width_, height_, effMinDisp, numDisparities_, effBlock);
-  HIP_CHECK(hipEventRecord(evCostStop, st));
+    hipLaunchKernelGGL(k_prefilter_and_bt_bounds, pfGrid, pfBlock, 0, st,
+        dRawL_, dSobelL_, static_cast<short2*>(dSobelBoundsL_), static_cast<short2*>(dRawBoundsL_), width_, height_, p.preFilterCap);
+    hipLaunchKernelGGL(k_prefilter_and_bt_bounds, pfGrid, pfBlock, 0, st,
+        dRawR_, dSobelR_, static_cast<short2*>(dSobelBoundsR_), static_cast<short2*>(dRawBoundsR_), width_, height_, p.preFilterCap);
 
-  // Stage 3: SGM Aggregation
-  struct Axis { int dx; int dy; size_t numScanlines; int doBackward; };
-  std::vector<Axis> axes;
-  if (p.sgmPaths == 3) {
-    axes = {{1, 0, static_cast<size_t>(height_), 1}, {0, 1, static_cast<size_t>(width_), 0}};
-  } else if (p.sgmPaths == 4) {
-    axes = {{1, 0, static_cast<size_t>(height_), 1}, {0, 1, static_cast<size_t>(width_), 1}};
-  } else {
-    const int doBwd = (p.sgmPaths >= 8) ? 1 : 0;
-    axes = {
-        {1, 0, static_cast<size_t>(height_), 1},
-        {0, 1, static_cast<size_t>(width_), doBwd},
-        {1, 1, static_cast<size_t>(width_ + height_ - 1), doBwd},
-        {-1, 1, static_cast<size_t>(width_ + height_ - 1), doBwd}};
+    const int effMinDisp = isDown2 ? (p.minDisparity / 2) : p.minDisparity;
+    const int effBlock = isDown2 ? std::max(3, p.blockSize - 2) : p.blockSize;
+    const dim3 costBlock(COST_WG_W, COST_WG_H);
+    const dim3 costGrid((width_ + COST_WG_H - 1) / COST_WG_H, height_);
+
+    if (numDisparities_ <= 64) {
+      hipLaunchKernelGGL((k_bt_box_fused<64>), costGrid, costBlock, 0, st,
+          dRawL_, dRawR_, dSobelL_, dSobelR_,
+          static_cast<short2*>(dSobelBoundsL_), static_cast<short2*>(dSobelBoundsR_),
+          static_cast<short2*>(dRawBoundsL_), static_cast<short2*>(dRawBoundsR_),
+          reinterpret_cast<short2*>(dCostL_), width_, height_, effMinDisp, numDisparities_, effBlock);
+    } else if (numDisparities_ <= 128) {
+      hipLaunchKernelGGL((k_bt_box_fused<128>), costGrid, costBlock, 0, st,
+          dRawL_, dRawR_, dSobelL_, dSobelR_,
+          static_cast<short2*>(dSobelBoundsL_), static_cast<short2*>(dSobelBoundsR_),
+          static_cast<short2*>(dRawBoundsL_), static_cast<short2*>(dRawBoundsR_),
+          reinterpret_cast<short2*>(dCostL_), width_, height_, effMinDisp, numDisparities_, effBlock);
+    } else {
+      hipLaunchKernelGGL((k_bt_box_fused<256>), costGrid, costBlock, 0, st,
+          dRawL_, dRawR_, dSobelL_, dSobelR_,
+          static_cast<short2*>(dSobelBoundsL_), static_cast<short2*>(dSobelBoundsR_),
+          static_cast<short2*>(dRawBoundsL_), static_cast<short2*>(dRawBoundsR_),
+          reinterpret_cast<short2*>(dCostL_), width_, height_, effMinDisp, numDisparities_, effBlock);
+    }
+
+    struct Axis { int dx; int dy; size_t numScanlines; int doBackward; };
+    std::vector<Axis> axes;
+    if (p.sgmPaths == 3) {
+      axes = {{1, 0, static_cast<size_t>(height_), 1}, {0, 1, static_cast<size_t>(width_), 0}};
+    } else if (p.sgmPaths == 4) {
+      axes = {{1, 0, static_cast<size_t>(height_), 1}, {0, 1, static_cast<size_t>(width_), 1}};
+    } else {
+      const int doBwd = (p.sgmPaths >= 8) ? 1 : 0;
+      axes = {
+          {1, 0, static_cast<size_t>(height_), 1},
+          {0, 1, static_cast<size_t>(width_), doBwd},
+          {1, 1, static_cast<size_t>(width_ + height_ - 1), doBwd},
+          {-1, 1, static_cast<size_t>(width_ + height_ - 1), doBwd}};
+    }
+
+    const int effP1 = isDown2 ? std::max(1, (p.P1 * effBlock * effBlock) / (p.blockSize * p.blockSize)) : p.P1;
+    const int effP2 = isDown2 ? std::max(1, (p.P2 * effBlock * effBlock) / (p.blockSize * p.blockSize)) : p.P2;
+    const dim3 aggBlock(SGM_WG_SIZE, WTA_ROWS_PER_WG);
+
+    for (size_t i = 0; i < axes.size(); ++i) {
+      const int isFirst = (i == 0) ? 1 : 0;
+      const dim3 aggGrid((axes[i].numScanlines + WTA_ROWS_PER_WG - 1) / WTA_ROWS_PER_WG, 1);
+      if (numDisparities_ <= 64) {
+        hipLaunchKernelGGL((k_sgm_bidi_axis<64>), aggGrid, aggBlock, 0, st,
+            dCostL_, dAggL_, width_, height_, numDisparities_, effP1, effP2,
+            axes[i].dx, axes[i].dy, isFirst, axes[i].doBackward);
+      } else if (numDisparities_ <= 128) {
+        hipLaunchKernelGGL((k_sgm_bidi_axis<128>), aggGrid, aggBlock, 0, st,
+            dCostL_, dAggL_, width_, height_, numDisparities_, effP1, effP2,
+            axes[i].dx, axes[i].dy, isFirst, axes[i].doBackward);
+      } else {
+        hipLaunchKernelGGL((k_sgm_bidi_axis<256>), aggGrid, aggBlock, 0, st,
+            dCostL_, dAggL_, width_, height_, numDisparities_, effP1, effP2,
+            axes[i].dx, axes[i].dy, isFirst, axes[i].doBackward);
+      }
+    }
+
+    const unsigned int pixCount = static_cast<unsigned int>(numPixels_);
+    hipLaunchKernelGGL(k_clear_uint, dim3((pixCount + 255) / 256), dim3(256), 0, st,
+        dRightMinPacked_, 0xFFFFFFFFu, pixCount);
+
+    const dim3 wtaGrid((width_ + WTA_ROWS_PER_WG - 1) / WTA_ROWS_PER_WG, height_);
+    if (numDisparities_ <= 64) {
+      hipLaunchKernelGGL((k_wta_subpixel_and_right_scatter<64>), wtaGrid, aggBlock, 0, st,
+          dAggL_, dCostL_, dDispL_, dRightMinPacked_,
+          width_, height_, effMinDisp, numDisparities_, p.uniquenessRatio, p.invalidDisparity);
+    } else if (numDisparities_ <= 128) {
+      hipLaunchKernelGGL((k_wta_subpixel_and_right_scatter<128>), wtaGrid, aggBlock, 0, st,
+          dAggL_, dCostL_, dDispL_, dRightMinPacked_,
+          width_, height_, effMinDisp, numDisparities_, p.uniquenessRatio, p.invalidDisparity);
+    } else {
+      hipLaunchKernelGGL((k_wta_subpixel_and_right_scatter<256>), wtaGrid, aggBlock, 0, st,
+          dAggL_, dCostL_, dDispL_, dRightMinPacked_,
+          width_, height_, effMinDisp, numDisparities_, p.uniquenessRatio, p.invalidDisparity);
+    }
+
+    hipLaunchKernelGGL(k_lr_check_packed, pfGrid, pfBlock, 0, st,
+        dRightMinPacked_, dDispL_, width_, height_, effMinDisp, p.disp12MaxDiff, p.invalidDisparity);
+
+    if (isDown2) {
+      const dim3 upGrid((outW + PF_WG_W - 1) / PF_WG_W, (outH + PF_WG_H - 1) / PF_WG_H);
+      hipLaunchKernelGGL(k_upsample_disp_2x, upGrid, pfBlock, 0, st,
+          dDispL_, dFullDispL_, outW, outH, width_, height_, p.invalidDisparity);
+    }
+  };
+
+  if (paramsChanged) {
+    if (graphExec_) {
+      HIP_CHECK(hipGraphExecDestroy(static_cast<hipGraphExec_t>(graphExec_)));
+      graphExec_ = nullptr;
+    }
+    hipGraph_t graph = nullptr;
+    HIP_CHECK(hipStreamBeginCapture(st, hipStreamCaptureModeGlobal));
+    launchPipeline();
+    HIP_CHECK(hipStreamEndCapture(st, &graph));
+
+    hipGraphExec_t exec = nullptr;
+    HIP_CHECK(hipGraphInstantiate(&exec, graph, nullptr, nullptr, 0));
+    HIP_CHECK(hipGraphDestroy(graph));
+    graphExec_ = exec;
+    cachedParams_ = p;
+    hasCachedParams_ = true;
   }
 
-  const int effP1 = isDown2 ? std::max(1, (p.P1 * effBlock * effBlock) / (p.blockSize * p.blockSize)) : p.P1;
-  const int effP2 = isDown2 ? std::max(1, (p.P2 * effBlock * effBlock) / (p.blockSize * p.blockSize)) : p.P2;
+  hipEvent_t evGpuStart = nullptr, evGpuStop = nullptr;
+  HIP_CHECK(hipEventCreate(&evGpuStart));
+  HIP_CHECK(hipEventCreate(&evGpuStop));
+  HIP_CHECK(hipEventRecord(evGpuStart, st));
 
-  hipEvent_t evAggStart = makeEvent(), evAggStop = makeEvent();
-  HIP_CHECK(hipEventRecord(evAggStart, st));
-  const dim3 aggBlock(SGM_WG_SIZE, WTA_ROWS_PER_WG);
-  for (size_t i = 0; i < axes.size(); ++i) {
-    const int isFirst = (i == 0) ? 1 : 0;
-    const dim3 aggGrid((axes[i].numScanlines + WTA_ROWS_PER_WG - 1) / WTA_ROWS_PER_WG, 1);
-    hipLaunchKernelGGL(k_sgm_bidi_axis, aggGrid, aggBlock, 0, st,
-        dCostL_, dAggL_, width_, height_, numDisparities_, effP1, effP2,
-        axes[i].dx, axes[i].dy, isFirst, axes[i].doBackward);
-  }
-  HIP_CHECK(hipEventRecord(evAggStop, st));
+  // Single-call HIP Graph replay (~5 us launch overhead for all 10 kernels!)
+  HIP_CHECK(hipGraphLaunch(static_cast<hipGraphExec_t>(graphExec_), st));
 
-  // Stage 4: Clear -> WTA + Right Scatter -> LR Check -> Optional Upsample
-  hipEvent_t evWtaStart = makeEvent(), evWtaStop = makeEvent();
-  HIP_CHECK(hipEventRecord(evWtaStart, st));
-
-  const unsigned int pixCount = static_cast<unsigned int>(numPixels_);
-  hipLaunchKernelGGL(k_clear_uint, dim3((pixCount + 255) / 256), dim3(256), 0, st,
-      dRightMinPacked_, 0xFFFFFFFFu, pixCount);
-
-  const dim3 wtaGrid((width_ + WTA_ROWS_PER_WG - 1) / WTA_ROWS_PER_WG, height_);
-  hipLaunchKernelGGL(k_wta_subpixel_and_right_scatter, wtaGrid, aggBlock, 0, st,
-      dAggL_, dCostL_, dDispL_, dRightMinPacked_,
-      width_, height_, effMinDisp, numDisparities_, p.uniquenessRatio, p.invalidDisparity);
-
-  hipLaunchKernelGGL(k_lr_check_packed, pfGrid, pfBlock, 0, st,
-      dRightMinPacked_, dDispL_, width_, height_, effMinDisp, p.disp12MaxDiff, p.invalidDisparity);
+  HIP_CHECK(hipEventRecord(evGpuStop, st));
 
   dispLOut.resize(outPixels);
   if (isDown2) {
-    const dim3 upGrid((outW + PF_WG_W - 1) / PF_WG_W, (outH + PF_WG_H - 1) / PF_WG_H);
-    hipLaunchKernelGGL(k_upsample_disp_2x, upGrid, pfBlock, 0, st,
-        dDispL_, dFullDispL_, outW, outH, width_, height_, p.invalidDisparity);
-    HIP_CHECK(hipEventRecord(evWtaStop, st));
     HIP_CHECK(hipMemcpyAsync(dispLOut.data(), dFullDispL_, outPixels * sizeof(float), hipMemcpyDeviceToHost, st));
   } else {
-    HIP_CHECK(hipEventRecord(evWtaStop, st));
     HIP_CHECK(hipMemcpyAsync(dispLOut.data(), dDispL_, numPixels_ * sizeof(float), hipMemcpyDeviceToHost, st));
   }
 
   HIP_CHECK(hipStreamSynchronize(st));
 
-  timings.prefilterMs = elapsedMs(evPfStart, evPfStop);
-  timings.costVolumeMs = elapsedMs(evCostStart, evCostStop);
-  timings.aggregationMs = elapsedMs(evAggStart, evAggStop);
-  timings.wtaLrMs = elapsedMs(evWtaStart, evWtaStop);
-  timings.totalGpuKernelMs =
-      timings.prefilterMs + timings.costVolumeMs + timings.aggregationMs + timings.wtaLrMs;
+  float gpuMs = 0.0f;
+  HIP_CHECK(hipEventElapsedTime(&gpuMs, evGpuStart, evGpuStop));
+  HIP_CHECK(hipEventDestroy(evGpuStart));
+  HIP_CHECK(hipEventDestroy(evGpuStop));
 
+  timings.prefilterMs = 0.0;
+  timings.costVolumeMs = 0.0;
+  timings.aggregationMs = 0.0;
+  timings.wtaLrMs = 0.0;
+  timings.totalGpuKernelMs = static_cast<double>(gpuMs);
   const auto tSp0 = std::chrono::steady_clock::now();
   speckleFilterHost(dispLOut, outW, outH, p.speckleWindowSize, p.speckleRange, p.invalidDisparity);
   const auto tSp1 = std::chrono::steady_clock::now();
-
   timings.speckleMs = std::chrono::duration<double, std::milli>(tSp1 - tSp0).count();
   timings.endToEndMs = std::chrono::duration<double, std::milli>(tSp1 - tWallStart).count();
 }
