@@ -30,5 +30,8 @@ good_matches = matches[:500]
 
 # Draw the detected, matched features across the road frames
 matched_img = cv2.drawMatches(img1, kp1, img2, kp2, good_matches, None, flags=cv2.DrawMatchesFlags_NOT_DRAW_SINGLE_POINTS)
-cv2.imshow("KITTI Feature Tracks", matched_img)
+
+from vo_utils import show_quarter
+show_quarter("KITTI Feature Tracks X", matched_img)
+
 cv2.waitKey(0)

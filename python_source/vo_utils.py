@@ -1,9 +1,10 @@
-# demo_samples/vo_utils.py
+# python_source/vo_utils.py
 import os
-
+import cv2
 import numpy as np
-
 from vo_config import calib_file
+
+_MAX_WIN_W: int | None = None
 
 def load_kitti_calib(
     calib_file_path: str= calib_file,
@@ -97,3 +98,39 @@ def rpe(est_poses, gt_poses, delta_m=100):
         ca = (np.trace(dE[:3, :3]) - 1) / 2
         r_err.append(np.degrees(np.arccos(np.clip(ca, -1, 1))))
     return np.mean(t_err), np.mean(r_err)
+
+
+import cv2
+
+_MAX_DISPLAY_W: int | None = None
+
+
+def _get_max_display_width(ratio: float = 0.85, fallback: int = 1600) -> int:
+    global _MAX_DISPLAY_W
+    if _MAX_DISPLAY_W is None:
+        try:
+            import tkinter as tk
+            root = tk.Tk()
+            root.withdraw()
+            _MAX_DISPLAY_W = int(root.winfo_screenwidth() * ratio)
+            root.destroy()
+        except Exception:
+            _MAX_DISPLAY_W = fallback
+    return _MAX_DISPLAY_W
+
+
+def show_scaled(win_name: str, frame, max_width: int | None = None) -> None:
+    """Scale wide side-by-side stereo frames proportionally to fit within screen width."""
+    target_w = max_width or _get_max_display_width()
+    h, w = frame.shape[:2]
+    if w > target_w:
+        scale = target_w / float(w)
+        preview = cv2.resize(frame, (target_w, int(h * scale)), interpolation=cv2.INTER_AREA)
+    else:
+        preview = frame
+    cv2.imshow(win_name, preview)
+
+def show_quarter(win_name: str, frame, linear_scale: float = 0.5) -> None:
+    """Scale preview window down (0.5 = 1/4 pixel area -> 1241x188, 0.25 = 1/4 width -> 620x94)."""
+    preview = cv2.resize(frame, (0, 0), fx=linear_scale, fy=linear_scale, interpolation=cv2.INTER_AREA)
+    cv2.imshow(win_name, preview)

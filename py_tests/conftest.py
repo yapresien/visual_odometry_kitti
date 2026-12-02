@@ -1,9 +1,9 @@
-import os
-import pytest
+import sys
+from pathlib import Path
 
+ROOT_DIR = Path(__file__).resolve().parent.parent
+PYTHON_SOURCE_DIR = ROOT_DIR / "python_source"
 
-@pytest.fixture(scope="session")
-def dataset_available():
-    return os.path.exists(
-        "/home/master/myspace/projects/dataset_kitti/sequences/00/calib.txt"
-    )
+if str(PYTHON_SOURCE_DIR) not in sys.path:
+    sys.path.insert(0, str(PYTHON_SOURCE_DIR))
+

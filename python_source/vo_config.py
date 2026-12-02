@@ -1,4 +1,4 @@
-# demo_samples/vo_config.py
+# python_source/vo_config.py
 """Single source of truth. Every value here was debugged — see README.md."""
 
 import argparse

@@ -113,8 +113,8 @@ for frame_idx, img_path in enumerate(image_files[1:], start=1):
         color = (0, 255, 0) if ransac_status[i] == 1 else (0, 0, 255)
         cv2.line(display_frame, (x_prev, y_prev), (x_curr_shifted, y_curr), color, 1)
 
-    cv2.imshow("KITTI Calibrated Pose Tracking", display_frame)
-
+    from vo_utils import show_scaled
+    show_scaled("KITTI Calibrated Pose Tracking", display_frame)
     # --- RENDER BIRDS-EYE-VIEW POSITION MAP ---
     # Extract absolute X coordinates and absolute Z coordinate (depth map perspective)
     x_coord = float(t_global[0][0])
@@ -132,7 +132,10 @@ for frame_idx, img_path in enumerate(image_files[1:], start=1):
     info_canvas = map_canvas.copy()
     cv2.putText(info_canvas, f"Global X: {x_coord:.2f}m", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
     cv2.putText(info_canvas, f"Global Z: {z_coord:.2f}m", (20, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-    cv2.imshow("Trajectory Map", info_canvas)
+    
+    from vo_utils import show_scaled
+    show_scaled("Trajectory Map", info_canvas)
+
 
     # Prepare historical state for next cycle loop window iteration
     if ransac_status.sum() > 10:

@@ -87,7 +87,8 @@ for img_path in image_files[1:]:
         cv2.putText(display_frame, motion_str, (w + 20, h - 20), 
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 0), 2)
 
-    cv2.imshow("KITTI Calibrated Pose Tracking", display_frame)
+    from vo_utils import show_scaled
+    show_scaled("KITTI Calibrated Pose Tracking", display_frame)
 
     # Propagate ONLY verified features forward to stop tracking skew errors
     if inlier_count > 10:

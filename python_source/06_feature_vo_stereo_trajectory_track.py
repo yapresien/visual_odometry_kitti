@@ -123,7 +123,9 @@ for frame_idx in range(1, len(img0_files)):
 
     cv2.putText(display_frame, "LEFT CAMERA (image_0)", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
     cv2.putText(display_frame, "RIGHT CAMERA (image_1)", (w + 20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
-    cv2.imshow("KITTI Stereo Tracking Stream", display_frame)
+    
+    from vo_utils import show_scaled
+    show_scaled("KITTI Stereo Tracking Stream", display_frame)
 
     t_flat = t_global.ravel()
     x_coord = float(t_flat[0])
@@ -137,7 +139,10 @@ for frame_idx in range(1, len(img0_files)):
     
     cv2.putText(info_canvas, f"Stereo Global X: {x_coord:.2f}m", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
     cv2.putText(info_canvas, f"Stereo Global Z: {z_coord:.2f}m", (20, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-    cv2.imshow("Stereo Trajectory Map", info_canvas)
+    
+    from vo_utils import show_scaled
+    show_scaled("Stereo Trajectory Map", info_canvas)
+
     prev_l = curr_l.copy()
     prev_r = curr_r.copy()
     pts_prev_l = good_curr_l.reshape(-1, 1, 2)

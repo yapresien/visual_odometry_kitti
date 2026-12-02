@@ -5,10 +5,11 @@ import subprocess
 import tempfile
 import numpy as np
 import pytest
+
 import vo_config as cfg
 from vo_utils import load_poses, ate
 
-SCRIPT = "demo_samples/09_feature_vo_gpu_vs_cpu.py"
+SCRIPT = "python_source/09_feature_vo_gpu_vs_cpu.py"
 GOLDEN = "tests/data/est_traj_100frames_golden.txt"
 
 

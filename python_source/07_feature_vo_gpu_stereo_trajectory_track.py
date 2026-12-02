@@ -237,8 +237,10 @@ for frame_idx in range(1, len(img0_files)):
         display_frame = cv2.cvtColor(side_by_side, cv2.COLOR_GRAY2BGR)
         cv2.putText(display_frame, "SEARCHING FOR SCENE FEATURES...", (50, h // 2), 
                     cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 255), 2)
-        cv2.imshow("KITTI Stereo Tracking Stream", display_frame)
-        cv2.imshow("Stereo Trajectory Map", map_canvas)
+        from vo_utils import show_scaled
+        show_scaled("KITTI Stereo Tracking Stream", display_frame)
+        show_scaled("Stereo Trajectory Map", map_canvas)
+
         cv2.waitKey(1)
         
         gpu_pts_prev_l = None
@@ -313,7 +315,8 @@ for frame_idx in range(1, len(img0_files)):
         cv2.circle(display_frame, (int(pt[0]), int(pt[1])), 2, (0, 255, 0), -1)
         
     cv2.putText(display_frame, "CUDA-Accelerated Stereo Stream", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
-    cv2.imshow("KITTI Stereo Tracking Stream", display_frame)
+    from vo_utils import show_scaled
+    show_scaled("KITTI Stereo Tracking Stream", display_frame)
     
     t_flat = t_global.ravel()
     x_coord, z_coord = float(t_flat[0]), float(t_flat[2])
@@ -324,7 +327,9 @@ for frame_idx in range(1, len(img0_files)):
     info_canvas = map_canvas.copy()
     cv2.putText(info_canvas, f"CUDA Global X: {x_coord:.2f}m", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
     cv2.putText(info_canvas, f"CUDA Global Z: {z_coord:.2f}m", (20, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-    cv2.imshow("Stereo Trajectory Map", info_canvas)
+    from vo_utils import show_scaled
+    show_scaled("Stereo Trajectory Map", info_canvas)
+    
     print(f" -> [RENDER] UI window pixel paints handled in {(time.perf_counter() - t_step)*1000:.2f}ms")
     
     # 10. Historic State Updates

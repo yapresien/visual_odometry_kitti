@@ -86,7 +86,8 @@ for img_path in image_files[1:]:
     cv2.putText(display_frame, f"RANSAC Inliers (Valid): {inlier_count}", (20, h - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
     cv2.putText(display_frame, f"Rejected Outliers: {len(good_curr) - inlier_count}", (w + 20, h - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
 
-    cv2.imshow("KITTI RANSAC Filter View", display_frame)
+    from vo_utils import show_scaled
+    show_scaled("KITTI RANSAC Filter View", display_frame)
 
     # Only pass the valid INLIER points forward to the next frame to prevent error propagation
     # If RANSAC fails entirely for a frame, fall back to tracking all points

@@ -76,7 +76,8 @@ for img_path in image_files[1:]:
     cv2.putText(display_frame, f"Matches: {len(good_curr)}", (20, h - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
 
     # Render window
-    cv2.imshow("KITTI Side-by-Side Optical Flow", display_frame)
+    from vo_utils import show_scaled
+    show_scaled("KITTI Side-by-Side Optical Flow", display_frame)
 
     # Update states for next loop iteration
     prev_img = curr_img.copy()

@@ -14,7 +14,7 @@ def test_full_sequence_matches_baseline():
         out = os.path.join(tmp, "est_traj.txt")
         env = {**os.environ, "VO_OUTPUT": out}        # no MAX_FRAMES → full run
         r = subprocess.run(
-            [sys.executable, "demo_samples/09_feature_vo_gpu_vs_cpu.py"],
+            [sys.executable, "python_source/09_feature_vo_gpu_vs_cpu.py"],
             env=env, capture_output=True, text=True, timeout=300)
         assert r.returncode == 0, r.stderr[-2000:]
 

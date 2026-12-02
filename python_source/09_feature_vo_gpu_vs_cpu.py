@@ -1,6 +1,8 @@
 import os, glob, cv2, numpy as np, time
 from scipy.spatial import cKDTree
 
+from vo_utils import show_quarter
+
 import vo_config as cfg
 
 from vo_config import image_0_dir, image_1_dir
@@ -325,13 +327,56 @@ try:
             # ── Stereo tracking view ──
             side = np.hstack((curr_l_cpu, curr_r_cpu))
             img = cv2.cvtColor(side, cv2.COLOR_GRAY2BGR)
-            for pt in good_curr:
-                cv2.circle(img, (int(pt[0]), int(pt[1])), 2, (0, 255, 0), -1)
-            cv2.imshow("KITTI Stereo Tracking", img)
+            for idx_pt, pt in enumerate(good_curr):
+                color = (0, 255, 0) if (idx_pt < len(inlier_mask) and inlier_mask[idx_pt]) else (0, 140, 255)
+                cv2.circle(img, (int(pt[0]), int(pt[1])), 2, color, -1)
+
+            # ── Live statistics HUD overlay on the right stereo frame (x >= w) ──
+            t_flat = t_global.ravel()
+            x_coord, y_coord, z_coord = float(t_flat[0]), float(t_flat[1]), float(t_flat[2])
+
+            stereo_ms = stage_times['stereo'][-1] * 1000.0 if stage_times['stereo'] else 0.0
+            lk_ms     = stage_times['lk'][-1] * 1000.0 if stage_times['lk'] else 0.0
+            pnp_ms    = stage_times['pnp'][-1] * 1000.0 if stage_times['pnp'] else 0.0
+            elapsed_ms = (time.perf_counter() - t_frame) * 1000.0
+            inst_fps  = 1000.0 / max(elapsed_ms, 1e-3)
+
+            gt_err_str = "N/A"
+            if frame_idx < len(gt_xyz):
+                gt_err = float(np.linalg.norm(np.array([x_coord, y_coord, z_coord]) - gt_xyz[frame_idx]))
+                gt_err_str = f"{gt_err:.2f} m"
+
+            hud_lines = [
+                f"Backend : {'GPU (CUDA)' if ANY_GPU else 'CPU (SGBM)'}",
+                f"Frame   : {frame_idx:04d} / {len(img0_files) - 1}",
+                f"FPS     : {inst_fps:5.1f} FPS ({elapsed_ms:4.1f} ms)",
+                f"Timings : Stereo {stereo_ms:.1f}ms | LK {lk_ms:.1f}ms | PnP {pnp_ms:.1f}ms",
+                f"Inliers : {int(inlier_mask.sum())} / {len(good_curr)} (Pool: {len(pts_prev)})",
+                f"Pose XZ : ({x_coord:+.1f} m, {z_coord:+.1f} m) | GT Err: {gt_err_str}",
+            ]
+
+            font = cv2.FONT_HERSHEY_SIMPLEX
+            f_scale, thick, line_h = 0.92, 2, 38
+            pad_x, pad_y = 18, 16
+            box_w = max(cv2.getTextSize(s, font, f_scale, thick)[0][0] for s in hud_lines) + 2 * pad_x
+            box_h = len(hud_lines) * line_h + pad_y
+
+            hx0, hy0 = w + 16, 14
+            hx1 = min(img.shape[1] - 8, hx0 + box_w)
+            hy1 = min(img.shape[0] - 8, hy0 + box_h)
+
+            roi = img[hy0:hy1, hx0:hx1]
+            cv2.addWeighted(np.zeros_like(roi), 0.65, roi, 0.35, 0, roi)
+            cv2.rectangle(img, (hx0, hy0), (hx1, hy1), (0, 220, 120), 2)
+
+            for row_i, text in enumerate(hud_lines):
+                ty = hy0 + pad_y + (row_i + 1) * line_h - 8
+                t_col = (0, 255, 160) if row_i in (0, 2) else (245, 245, 245)
+                cv2.putText(img, text, (hx0 + pad_x, ty), font, f_scale, t_col, thick, cv2.LINE_AA)
+
+            show_quarter("KITTI Stereo Tracking", img)
 
             # ── Trajectory map ──
-            t_flat = t_global.ravel()
-            x_coord, z_coord = float(t_flat[0]), float(t_flat[2])
             cv2.circle(map_canvas,
                        (int(-x_coord * 0.5) + 300, int(z_coord * 0.5) + 100),
                        2, (0, 165, 255), -1)   # orange VO dot
