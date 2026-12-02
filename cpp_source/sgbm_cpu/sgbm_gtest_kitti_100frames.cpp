@@ -1,6 +1,4 @@
 #include <gtest/gtest.h>
-#include <opencv2/calib3d.hpp>
-#include <opencv2/imgcodecs.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -9,6 +7,8 @@
 #include <fstream>
 #include <iostream>
 #include <numeric>
+#include <opencv2/calib3d.hpp>
+#include <opencv2/imgcodecs.hpp>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -49,12 +49,7 @@ bool loadKittiCalibration(const std::string& calibPath, double& fx, double& base
   return true;
 }
 
-FrameStats evaluateSingleFrame(
-    const sgbm::SgbmCpu& cpuSgbm,
-    const cv::Ptr<cv::StereoSGBM>& ocvSgbm,
-    const cv::Mat& leftMat,
-    const cv::Mat& rightMat,
-    int minDisparity) {
+FrameStats evaluateSingleFrame(const sgbm::SgbmCpu& cpuSgbm, const cv::Ptr<cv::StereoSGBM>& ocvSgbm, const cv::Mat& leftMat, const cv::Mat& rightMat, int minDisparity) {
   const int width = leftMat.cols;
   const int height = leftMat.rows;
   std::vector<uint8_t> left(leftMat.datastart, leftMat.dataend);
@@ -111,9 +106,19 @@ FrameStats evaluateSingleFrame(
 
 }  // namespace
 
+static std::string resolveKittiSeqDir() {
+  if (const char* envSeq = std::getenv("KITTI_SEQ_DIR"); envSeq && *envSeq != '\0') {
+    return envSeq;
+  }
+  if (const char* envRoot = std::getenv("KITTI_DATASET_DIR"); envRoot && *envRoot != '\0') {
+    return std::string(envRoot) + "/sequences/00";
+  }
+  return "/data/kitti/sequences/00";
+}
+
 TEST(KittiVoBenchmark, First100FramesThroughputAndAccuracy) {
   // Update to your KITTI Odometry sequence root (expects image_0/000000.png, image_1/000000.png)
-  const std::string seqDir = "/home/master/myspace/projects/dataset_kitti/sequences/00";
+  const std::string seqDir = resolveKittiSeqDir();
   const int numFrames = 100;
 
   double fx = 718.856, baseline = 0.5371657;
@@ -132,11 +137,7 @@ TEST(KittiVoBenchmark, First100FramesThroughputAndAccuracy) {
   p.disp12MaxDiff = 1;
 
   sgbm::SgbmCpu cpuSgbm(p);
-  auto ocvSgbm = cv::StereoSGBM::create(
-      p.minDisparity, p.numDisparities, p.blockSize,
-      p.P1, p.P2, p.disp12MaxDiff, p.preFilterCap,
-      p.uniquenessRatio, p.speckleWindowSize, p.speckleRange,
-      cv::StereoSGBM::MODE_HH);
+  auto ocvSgbm = cv::StereoSGBM::create(p.minDisparity, p.numDisparities, p.blockSize, p.P1, p.P2, p.disp12MaxDiff, p.preFilterCap, p.uniquenessRatio, p.speckleWindowSize, p.speckleRange, cv::StereoSGBM::MODE_HH);
 
   std::vector<FrameStats> allStats;
   allStats.reserve(numFrames);
@@ -160,8 +161,7 @@ TEST(KittiVoBenchmark, First100FramesThroughputAndAccuracy) {
     allStats.push_back(st);
 
     if (i % 10 == 0) {
-      std::cout << "[Frame " << i << "] CPU=" << st.cpuMs << " ms | OCV=" << st.ocvMs
-                << " ms | MAE=" << st.mae << " px | Bad3=" << st.bad3px << "%\n";
+      std::cout << "[Frame " << i << "] CPU=" << st.cpuMs << " ms | OCV=" << st.ocvMs << " ms | MAE=" << st.mae << " px | Bad3=" << st.bad3px << "%\n";
     }
   }
 
@@ -185,8 +185,7 @@ TEST(KittiVoBenchmark, First100FramesThroughputAndAccuracy) {
 
   std::cout << "\n=== KITTI 100-Frame SGBM Benchmark Summary (n=" << n << ") ===\n"
             << "Calibration      : fx=" << fx << " px, baseline=" << baseline << " m\n"
-            << "CPU SGBM Latency : mean=" << meanCpuMs << " ms (" << (1000.0 / meanCpuMs)
-            << " FPS), p95=" << p95CpuMs << " ms\n"
+            << "CPU SGBM Latency : mean=" << meanCpuMs << " ms (" << (1000.0 / meanCpuMs) << " FPS), p95=" << p95CpuMs << " ms\n"
             << "OpenCV Latency   : mean=" << (sumOcvMs / n) << " ms (" << (1000.0 / (sumOcvMs / n)) << " FPS)\n"
             << "Mean MAE vs OCV  : " << (sumMae / n) << " px\n"
             << "Mean Bad > 3px   : " << (sumBad3 / n) << "%\n"

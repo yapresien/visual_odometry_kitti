@@ -3,15 +3,10 @@
 #include <opencv2/core/cuda.hpp>
 #include <opencv2/opencv.hpp>
 #include <random>
-// #include <opencv2/cudafeatures2d.hpp>
-// #include <opencv2/cudastereo.hpp>
-// #include <opencv2/cudaoptflow.hpp>
-// #include <opencv2/cudaimgproc.hpp>
 
 #include "sgbm_cpu.h"
 
-const std::string KITTI_LEFT = "/home/master/myspace/projects/dataset_kitti/sequences/04/image_0/000000.png";
-const std::string KITTI_RIGHT = "/home/master/myspace/projects/dataset_kitti/sequences/04/image_1/000000.png";
+std::string g_kittiSeqDirCli;
 
 struct DiffStats {
   size_t total = 0;
@@ -235,10 +230,30 @@ static std::vector<uint8_t> matToVector(const cv::Mat& m) {
   return std::vector<uint8_t>(m.data, m.data + (size_t)m.total());
 }
 
+std::string resolveKittiSeqDir() {
+  if (!g_kittiSeqDirCli.empty()) {
+    return g_kittiSeqDirCli;
+  }
+  if (const char* envSeq = std::getenv("KITTI_SEQ_DIR"); envSeq && *envSeq != '\0') {
+    return envSeq;
+  }
+  if (const char* envRoot = std::getenv("KITTI_DATASET_DIR"); envRoot && *envRoot != '\0') {
+    return std::string(envRoot) + "/sequences/00";
+  }
+  return "/data/kitti/sequences/00";
+}
+
 void compareAndTestCVSgbm() {
-  // Load one KITTI stereo pair
-  cv::Mat L = cv::imread(KITTI_LEFT, cv::IMREAD_GRAYSCALE);
-  cv::Mat R = cv::imread(KITTI_RIGHT, cv::IMREAD_GRAYSCALE);
+  const std::string seqDir = resolveKittiSeqDir();
+  cv::Mat L = cv::imread(seqDir + "/image_0/000000.png", cv::IMREAD_GRAYSCALE);
+  if (L.empty()) {
+    GTEST_SKIP() << "KITTI sequence not found at " << seqDir << " (set KITTI_SEQ_DIR or pass --kitti-seqdir=/path/to/sequences/00)";
+  }
+
+  cv::Mat R = cv::imread(seqDir + "/image_1/000000.png", cv::IMREAD_GRAYSCALE);
+  if (R.empty()) {
+    GTEST_SKIP() << "KITTI sequence not found at " << seqDir << " (set KITTI_SEQ_DIR or pass --kitti-seqdir=/path/to/sequences/00)";
+  }
 
   // Run cv::StereoSGBM with same params
   cv::Ptr<cv::StereoSGBM> cvSgbm = cv::StereoSGBM::create(0, 128, 5, 200, 400, -1, 63, 0, 0, 32, cv::StereoSGBM::MODE_SGBM);
@@ -279,8 +294,11 @@ void compareAndTestCVSgbm() {
 }
 
 void TestPrefilterVsOpenCV() {
-  cv::Mat left = cv::imread(KITTI_LEFT, cv::IMREAD_GRAYSCALE);
-
+  const std::string seqDir = resolveKittiSeqDir();
+  cv::Mat left = cv::imread(seqDir + "/image_0/000000.png", cv::IMREAD_GRAYSCALE);
+  if (left.empty()) {
+    GTEST_SKIP() << "KITTI sequence not found at " << seqDir << " (set KITTI_SEQ_DIR or pass --kitti-seqdir=/path/to/sequences/00)";
+  }
   assert(!left.empty());
 
   sgbm::Params p;
@@ -293,121 +311,7 @@ void TestPrefilterVsOpenCV() {
 
   auto reference = ComputeOpenCVReferencePreFilter(left, p.preFilterCap);
 
-  // size_t mismatches = 0;
-  // double mae = 0.0;
-  // double maxError = 0.0;
-  // for (size_t i = 0; i < reference.size(); i++) {
-  //   double e = std::abs(double(reference[i]) - double(out.preFilterL[i]));
-  //   mae += e;
-  //   maxError = std::max(maxError, e);
-  //   if (e != 0) mismatches++;
-  // }
-  // std::cout << "Prefilter\n"
-  //           << "MAE=" << mae / reference.size() << "\n"
-  //           << "max=" << maxError << "\n"
-  //           << "mismatch=" << 100.0 * mismatches / reference.size() << "%\n";
-  // CompareVectors(reference, out.preFilterL, left.cols, left.rows, "prefilter");
   auto stats = CompareBuffers(reference, out.preFilterL);
 
   PrintDiff(reference, out.preFilterL, left.cols, left.rows, "Prefilter", stats);
 }
-
-// int main() {
-//   const int w = 320, h = 120, disp = 16;
-
-//   std::vector<uint8_t> left, right;
-//   makeSyntheticStereo(left, right, w, h, disp);
-
-//   //   sgbm::Params p;
-//   //   p.numDisparities = 64;
-//   //   p.blockSize = 5;
-//   //   p.disp12MaxDiff = -1;
-//   //   p.speckleWindowSize = 0;
-//   //   p.uniquenessRatio = 0;
-//   //   p.P1 = 200;
-//   //   p.P2 = 400;
-//   //   sgbm::SgbmCpu sgbm(p);
-
-//   //   auto outputs = sgbm.compute(left, right, w, h);
-
-//   //   // Test 1: output size
-//   //   assert(outputs.dispL.size() == (size_t)w * h);
-
-//   //   assert(outputs.dispR.size() == (size_t)w * h);
-
-//   //   assert(outputs.dispLRaw.size() == (size_t)w * h);
-
-//   //   assert(outputs.dispRRaw.size() == (size_t)w * h);
-
-//   //   // Test 2: no NaN/Inf
-//   //   for (float v : outputs.dispL) {
-//   //     assert(std::isfinite(v) || v == sgbm::SgbmCpu::kInvalidDisparity);
-//   //   }
-
-//   //   for (float v : outputs.dispR) {
-//   //     assert(std::isfinite(v) || v == sgbm::SgbmCpu::kInvalidDisparity);
-//   //   }
-
-//   //   for (float v : outputs.dispLRaw) {
-//   //     assert(std::isfinite(v) || v == sgbm::SgbmCpu::kInvalidDisparity);
-//   //   }
-
-//   //   for (float v : outputs.dispRRaw) {
-//   //     assert(std::isfinite(v) || v == sgbm::SgbmCpu::kInvalidDisparity);
-//   //   }
-
-//   //   // Test 3: mean disparity in textured ROI should be ~16
-//   //   float mean = meanValidInROI(outputs.dispLRaw, w, h, 100, 40, 80, 40);
-
-//   //   std::cout << "[test] ROI mean disparity = " << mean << " (expected ~" << disp << ")\n";
-
-//   //   assert(std::abs(mean - disp) < 4.0f);
-
-//   //   // Test 4: invalid input throws
-//   //   size_t validRaw = 0;
-//   //   size_t validChecked = 0;
-
-//   //   for (float v : outputs.dispLRaw) {
-//   //     if (v != sgbm::SgbmCpu::kInvalidDisparity) ++validRaw;
-//   //   }
-
-//   //   for (float v : outputs.dispL) {
-//   //     if (v != sgbm::SgbmCpu::kInvalidDisparity) ++validChecked;
-//   //   }
-
-//   //   assert(validChecked <= validRaw);
-
-//   //   assert(outputs.aggL.size() == outputs.costL.size());
-
-//   //   assert(outputs.aggR.size() == outputs.costR.size());
-
-//   //   assert(!outputs.aggL.empty());
-//   //   assert(!outputs.aggR.empty());
-
-//   //   bool thrown = false;
-
-//   //   try {
-//   //     sgbm.compute({}, {}, w, h);
-//   //   } catch (const std::invalid_argument&) {
-//   //     thrown = true;
-//   //   }
-
-//   //   assert(thrown);
-
-//   //   float meanL = meanValidInROI(outputs.dispLRaw, w, h, 100, 40, 80, 40);
-
-//   //   float meanR = meanValidInROI(outputs.dispRRaw, w, h, 100, 40, 80, 40);
-
-//   //   std::cout << "[test] meanL=" << meanL << " meanR=" << meanR << '\n';
-//   //   assert(meanL > 10.0f);
-//   //   assert(meanL < 22.0f);
-//   //   assert(std::abs(meanL - disp) < 4.0f);
-
-//   //   compareAndTestCVSgbm();
-
-//   //   std::cout << "All SGBM tests passed.\n";
-
-//   TestPrefilterVsOpenCV();
-
-//   return 0;
-// }

@@ -50,12 +50,16 @@ target_compile_definitions(opencl_sgbm PUBLIC
 )
 
 option(SGBM_ENABLE_HIP "Build native ROCm HIP SGBM backend (libhip_sgbm)" ON)
+# Lines 53–64: Verify ROCm bitcode actually exists before enabling HIP
+option(SGBM_ENABLE_HIP "Build native ROCm HIP SGBM backend (libhip_sgbm)" ON)
 set(SGBM_HIP_OFFLOAD_ARCH "gfx1102;gfx11-generic" CACHE STRING "Target AMDGPU offload architectures")
 set(SGBM_ROCM_PATH "/opt/rocm/core-10.1" CACHE PATH "ROCm root directory containing llvm/bin/clang++")
 
 set(INSTALL_TARGETS opencl_sgbm opencl_sgbm_profile)
 
-if(SGBM_ENABLE_HIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/hip_sgbm.hip")
+if(SGBM_ENABLE_HIP
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/hip_sgbm.hip"
+   AND EXISTS "${SGBM_ROCM_PATH}/lib/llvm/amdgcn/bitcode")
   find_program(HIP_CLANG_COMPILER
     NAMES clang++
     PATHS "${SGBM_ROCM_PATH}/lib/llvm/bin" "/opt/rocm/llvm/bin" "/usr/bin"
@@ -131,18 +135,13 @@ target_compile_options(opencl_sgbm_profile PRIVATE $<$<CONFIG:Release>:-O3 -DNDE
 target_compile_definitions(opencl_sgbm_profile PRIVATE OPENCL_TARGET_VERSION=${OPENCL_TARGET_VERSION})
 
 option(OPENCL_KITTI_DEMO_RUN "Build KITTI dataset demo run" ON)
-if(OPENCL_KITTI_DEMO_RUN)
+if(OPENCL_KITTI_DEMO_RUN AND TARGET hip_sgbm)
   find_package(OpenCV REQUIRED)
-
-  if(OPENCL_KITTI_DEMO_RUN)
-    find_package(OpenCV REQUIRED)
-    add_executable(opencl_sgbm_kitti demo/kitti_dataset_demo.cpp)
-    target_link_libraries(opencl_sgbm_kitti PRIVATE opencl_sgbm::opencl_sgbm hip_sgbm::hip_sgbm ${OpenCV_LIBS} Threads::Threads)
-    target_compile_options(opencl_sgbm_kitti PRIVATE $<$<CONFIG:Release>:-O3 -DNDEBUG>)
-    target_compile_definitions(opencl_sgbm_kitti PRIVATE OPENCL_TARGET_VERSION=${OPENCL_TARGET_VERSION})
-
-    list(APPEND INSTALL_TARGETS opencl_sgbm_kitti)   # ← ADD THIS
-  endif()
+  add_executable(opencl_sgbm_kitti demo/kitti_dataset_demo.cpp)
+  target_link_libraries(opencl_sgbm_kitti PRIVATE opencl_sgbm::opencl_sgbm hip_sgbm::hip_sgbm ${OpenCV_LIBS} Threads::Threads)
+  target_compile_options(opencl_sgbm_kitti PRIVATE $<$<CONFIG:Release>:-O3 -DNDEBUG>)
+  target_compile_definitions(opencl_sgbm_kitti PRIVATE OPENCL_TARGET_VERSION=${OPENCL_TARGET_VERSION})
+  list(APPEND INSTALL_TARGETS opencl_sgbm_kitti)
 endif()
 
 option(OPENCL_SGBM_BUILD_TESTS "Build GoogleTest unit and benchmark suites" ON)
@@ -241,11 +240,12 @@ install(EXPORT opencl_sgbmTargets
   NAMESPACE opencl_sgbm::
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/opencl_sgbm
 )
-if(OPENCL_KITTI_DEMO_RUN AND TARGET opencl_sgbm_kitti)
+if(OPENCL_KITTI_DEMO_RUN AND TARGET opencl_sgbm_kitti AND TARGET hip_sgbm)
     install(PROGRAMS "${HIP_KITTI_WRAPPER}"
         DESTINATION ${CMAKE_INSTALL_BINDIR}
     )
 endif()
+
 
 write_basic_package_version_file(
   "${CMAKE_CURRENT_BINARY_DIR}/opencl_sgbmConfigVersion.cmake"
@@ -279,6 +279,7 @@ set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 
 # Ensure the configuration is generated into the subproject's binary directory
 set(CPACK_OUTPUT_CONFIG_FILE "${CMAKE_CURRENT_BINARY_DIR}/CPackConfig.cmake")
+set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_CURRENT_BINARY_DIR};${PROJECT_NAME};ALL;/")
 
 unset(CPack_CMake_INCLUDED)
 include(CPack)

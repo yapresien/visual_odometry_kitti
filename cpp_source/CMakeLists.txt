@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(kitti_vo VERSION 1.0.0 LANGUAGES CXX)
+project(kitti_vo VERSION 1.0.0 )
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,4 +25,7 @@ if(HAVE_OPENCV_CUDASTEREO)
     add_subdirectory(sgbm_cuda)
 else()
     message(WARNING "OpenCV in ${OpenCV_DIR} was built WITHOUT CUDA modules — skipping sgbm_cuda")
+    set(CMAKE_REQUIRED_INCLUDES ${OpenCV_INCLUDE_DIRS})
+    check_include_file_cxx("opencv2/cudastereo.hpp" HAVE_OPENCV_CUDASTEREO)
 endif()
+

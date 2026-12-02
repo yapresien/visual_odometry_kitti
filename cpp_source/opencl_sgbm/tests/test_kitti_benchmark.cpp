@@ -10,9 +10,18 @@
 #include <vector>
 
 #include "opencl_sgbm/opencl_sgbm.h"
-
+std::string resolveKittiSeqDir() {
+  if (const char* envSeq = std::getenv("KITTI_SEQ_DIR"); envSeq && *envSeq != '\0') {
+    return envSeq;
+  }
+  if (const char* envRoot = std::getenv("KITTI_DATASET_DIR"); envRoot && *envRoot != '\0') {
+    return std::string(envRoot) + "/sequences/00";
+  }
+  return "/data/kitti/sequences/00";
+}
 TEST(OpenClSgbmBenchmark, First100KittiFramesVsOpenCv) {
-  const std::string seqDir = "/home/master/myspace/projects/dataset_kitti/sequences/00";
+  const std::string seqDir = resolveKittiSeqDir();
+
   const int numFrames = 100;
   const int numDisparities = 128;
 
@@ -48,7 +57,7 @@ TEST(OpenClSgbmBenchmark, First100KittiFramesVsOpenCv) {
   const int processed = static_cast<int>(leftMats.size());
   ASSERT_GT(processed, 0);
 
-  OpenClSgbm clSgbm( width, height, numDisparities);
+  OpenClSgbm clSgbm(width, height, numDisparities);
 
   ClSgbmParams p;
   p.minDisparity = 0;
