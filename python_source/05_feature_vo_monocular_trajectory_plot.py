@@ -3,29 +3,20 @@ import glob
 import cv2
 import numpy as np
 
+from vo_config import sequence_dir
+from vo_utils import load_kitti_calib
 
-# =========================================================================
-# 1. PARSING HELPER FUNCTIONS
-# =========================================================================
-def load_kitti_calib(calib_file_path):
-    """Parses the KITTI calib.txt file and extracts the 3x3 Intrinsic Matrix (K)."""
-    if not os.path.exists(calib_file_path):
-        raise FileNotFoundError(f"Calibration file not found at: {calib_file_path}")
-    with open(calib_file_path, 'r') as f:
-        for line in f.readlines():
-            parts = line.strip().split()
-            if len(parts) > 0 and parts[0].startswith('P0'):
-                p0_values = np.array([float(x) for x in parts[1:13]], dtype=np.float32)
-                return p0_values.reshape(3, 4)[:, :3]
-    raise ValueError(f"Could not extract P0 from {calib_file_path}")
+from vo_config import basedir, sequence, seq_dir, sequence_dir
+from vo_config import (
+    GT_POSES_FILE,
+)
 
-
-def load_kitti_ground_truth(poses_file_path):
+def load_kitti_ground_truth():
     """Loads ground truth trajectories to extract true physical movement scales."""
-    if not os.path.exists(poses_file_path):
-        print(f"Warning: Ground truth poses not found at {poses_file_path}. Using flat scale factor.")
+    if not os.path.exists(GT_POSES_FILE):
+        print(f"Warning: Ground truth poses not found at {GT_POSES_FILE}. Using flat scale factor.")
         return None
-    with open(poses_file_path, 'r') as f:
+    with open(GT_POSES_FILE, 'r') as f:
         lines = f.readlines()
     poses = []
     for line in lines:
@@ -34,22 +25,15 @@ def load_kitti_ground_truth(poses_file_path):
     return poses
 
 
-# =========================================================================
-# 2. PATHS & INITIALIZATION SETUP
-# =========================================================================
-basedir = '/home/master/myspace/projects/dataset_kitti/sequences/01'
-poses_file = '/home/master/myspace/projects/dataset_kitti/poses/01.txt' # Change path if needed
-
-image_dir = os.path.join(basedir, 'image_0')
-calib_file = os.path.join(basedir, 'calib.txt')
-
-image_files = sorted(glob.glob(os.path.join(image_dir, '*.png')))
+image_files = sorted(glob.glob(os.path.join(sequence_dir, '*.png')))
 if len(image_files) == 0:
-    raise FileNotFoundError(f"No images found in {image_dir}.")
+    raise FileNotFoundError(f"No images found in {sequence_dir}.")
 
-# Load calibration and optional ground truth poses
-K = load_kitti_calib(calib_file)
-gt_poses = load_kitti_ground_truth(poses_file)
+P0, P1, baseline = load_kitti_calib()
+K = np.ascontiguousarray(P0[:3, :3], dtype=np.float64)
+
+
+gt_poses = load_kitti_ground_truth()
 
 # Hyperparameters
 min_features_thresh = 1500  

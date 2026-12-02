@@ -3,15 +3,9 @@ import glob
 import cv2
 import numpy as np
 
-# 1. Setup paths (Change this to your actual KITTI path)
-basedir = '/home/master/myspace/projects/dataset_kitti'
+from vo_config import sequence_dir
 
-# Specify the dataset to load
-sequence = '00'
 
-# --- Detect what is actually available on disk -----------------------------
-seq_dir = os.path.join(basedir, 'sequences', sequence)
-sequence_dir = os.path.join(seq_dir, 'image_0')
 image_files = sorted(glob.glob(os.path.join(sequence_dir, '*.png')))
 
 if len(image_files) == 0:

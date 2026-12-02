@@ -1,5 +1,55 @@
 # demo_samples/vo_utils.py
+import os
+
 import numpy as np
+
+from vo_config import calib_file
+
+def load_kitti_calib(
+    calib_file_path: str= calib_file,
+    return_projections: bool = True,
+) -> tuple[np.ndarray, float] | tuple[np.ndarray, np.ndarray, float]:
+    """Unified KITTI calibration loader for both Odometry (P0/P1) and Raw (P_rect_00/P_rect_01).
+
+    Args:
+        calib_file_path: Path to calib.txt.
+        return_projections: If False (default), returns (K_3x3, baseline_m).
+                            If True, returns (P0_3x4, P1_3x4, baseline_m).
+    """
+    if not os.path.isfile(calib_file_path):
+        raise FileNotFoundError(f"Calibration file not found at: {calib_file_path}")
+
+    mats: dict[str, np.ndarray] = {}
+    with open(calib_file_path, "r") as f:
+        for line in f:
+            line = line.strip()
+            if not line or ":" not in line:
+                continue
+            key, val_str = line.split(":", 1)
+            key = key.strip()
+            try:
+                vals = [float(x) for x in val_str.strip().split()]
+                if len(vals) == 12:
+                    mats[key] = np.array(vals, dtype=np.float64).reshape(3, 4)
+            except ValueError:
+                continue
+
+    P0 = mats.get("P0") if "P0" in mats else mats.get("P_rect_00")
+    P1 = mats.get("P1") if "P1" in mats else mats.get("P_rect_01")
+
+    if P0 is None or P1 is None:
+        raise ValueError(f"Could not find 3x4 P0/P_rect_00 and P1/P_rect_01 in {calib_file_path}")
+
+    K = np.ascontiguousarray(P0[:3, :3], dtype=np.float64)
+    baseline = abs(float(P1[0, 3]) - float(P0[0, 3])) / float(P0[0, 0])
+
+    if return_projections:
+        return P0, P1, baseline
+    return K, baseline
+
+
+# Backward-compatible alias for stereo scripts (06-09)
+load_kitti_stereo_calib = load_kitti_calib
 
 def load_poses(path):
     return np.loadtxt(path).reshape(-1, 3, 4)

@@ -3,16 +3,42 @@ import glob
 import cv2
 import numpy as np
 import time
+from vo_config import basedir, sequence, seq_dir, sequence_dir, image_0_dir, image_1_dir
+from vo_config import (
+    BASEDIR,
+    CALIB_FILE,
+    GT_POSES_FILE,
+    NUM_DISP,
+    P1_SGBM,
+    P2_SGBM,
+    UNIQUENESS,
+    BLOCK_SIZE,
+    LK_WIN,
+    LK_LEVELS,
+    LK_ITERS,
+    LK_EPS,
+    Z_MIN,
+    Z_MAX,
+    RANSAC_ITERS,
+    RANSAC_REPROJ,
+    RANSAC_CONF,
+    RANSAC_FLAGS,
+    MERGE_THRESHOLD,
+    POOL_MIN_POINTS,
+    USE_Y_CLAMP,
+)
 
-# =========================================================================
-# 1. PARSING & STEREO UTILITIES
-# =========================================================================
-def load_kitti_stereo_calib(calib_file_path):
-    #print(f"[DEBUG CALIB] Attempting to open: {calib_file_path}")
-    if not os.path.exists(calib_file_path):
-        raise FileNotFoundError(f"Calibration file not found at: {calib_file_path}")
-    with open(calib_file_path, 'r') as f:
+def load_kitti_stereo_calib():
+    """
+    Parses calib.txt to extract the Intrinsic Matrix K and the baseline distance (b).
+    For KITTI, baseline is derived from the horizontal shift in projection matrix P1.
+    """
+    if not os.path.exists(CALIB_FILE):
+        raise FileNotFoundError(f"Calibration file not found at: {CALIB_FILE}")
+    
+    with open(CALIB_FILE, 'r') as f:
         lines = f.readlines()
+        
     P0, P1 = None, None
     for line in lines:
         parts = line.strip().split()
@@ -21,40 +47,33 @@ def load_kitti_stereo_calib(calib_file_path):
             P0 = np.array([float(x) for x in parts[1:13]], dtype=np.float32).reshape(3, 4)
         elif parts[0].startswith('P1'):
             P1 = np.array([float(x) for x in parts[1:13]], dtype=np.float32).reshape(3, 4)
+
     if P0 is None or P1 is None:
         raise ValueError("Could not find projection matrices P0 and P1 in calib file.")
+        
     K = P0[:, :3]
+    # Baseline (b) in meters = absolute horizontal translation shift / focal length
     focal_length = P0[0, 0]
     baseline = abs(P1[0, 3] - P0[0, 3]) / focal_length
-    print(f"[DEBUG CALIB] Baseline calculated: {baseline:.4f} meters")
+    
     return K, baseline
 
-# =========================================================================
-# 2. PATHS & INITIALIZATION SETUP
-# =========================================================================
-basedir = '/home/master/myspace/projects/dataset_kitti/sequences/00'
-image0_dir = os.path.join(basedir, 'image_0')
-image1_dir = os.path.join(basedir, 'image_1')
-calib_file = os.path.join(basedir, 'calib.txt')
-
-print("[DEBUG INIT] Scanning image directories...")
-img0_files = sorted(glob.glob(os.path.join(image0_dir, '*.png')))
-img1_files = sorted(glob.glob(os.path.join(image1_dir, '*.png')))
-#print(f"[DEBUG INIT] Found {len(img0_files)} frames in image_0, {len(img1_files)} frames in image_1")
+img0_files = sorted(glob.glob(os.path.join(image_0_dir, '*.png')))
+img1_files = sorted(glob.glob(os.path.join(image_1_dir, '*.png')))
 
 if len(img0_files) == 0 or len(img1_files) == 0:
     raise FileNotFoundError("Could not find sequential frames inside image_0 or image_1.")
 
-K, baseline = load_kitti_stereo_calib(calib_file)
+K, baseline = load_kitti_stereo_calib()
 fx, fy = K[0, 0], K[1, 1]
 cx, cy = K[0, 2], K[1, 2]
+print(f"Successfully loaded Stereo Config.\nBaseline: {baseline:.4f} meters\nIntrinsic Matrix K:\n{K}")
 
 print("[DEBUG INIT] Initializing Windows and GPU Device Engine instances...")
 cv2.namedWindow("KITTI Stereo Tracking Stream", cv2.WINDOW_AUTOSIZE)
 cv2.namedWindow("Stereo Trajectory Map", cv2.WINDOW_AUTOSIZE)
 
-gt_poses_file = '/home/master/myspace/projects/dataset_kitti/poses/00.txt'
-gt_poses = np.loadtxt(gt_poses_file).reshape(-1, 3, 4)
+gt_poses = np.loadtxt(GT_POSES_FILE).reshape(-1, 3, 4)
 gt_xyz = gt_poses[:, :, 3]
 print(f"[GT] loaded {len(gt_poses)} poses, "
       f"step0={np.linalg.norm(gt_xyz[1]-gt_xyz[0]):.3f}m, "

@@ -3,57 +3,15 @@ import glob
 import cv2
 import numpy as np
 
+from vo_config import sequence_dir
+from vo_utils import load_kitti_calib
 
-# =========================================================================
-# 1. FUNCTION DEFINITION
-# =========================================================================
-def load_kitti_calib(calib_file_path):
-    """
-    Safely parses the KITTI calib.txt file and extracts the 3x3 Intrinsic Matrix (K).
-    """
-    if not os.path.exists(calib_file_path):
-        raise FileNotFoundError(f"Calibration file not found at: {calib_file_path}")
-
-    with open(calib_file_path, 'r') as f:
-        lines = f.readlines()
-        
-    for line in lines:
-        parts = line.strip().split()
-        if len(parts) == 0:
-            continue
-            
-        if parts[0].startswith('P0'):
-            try:
-                p0_values = np.array([float(x) for x in parts[1:13]], dtype=np.float32)
-                if len(p0_values) == 12:
-                    P0 = p0_values.reshape(3, 4)
-                    K = P0[:, :3]  # Extract the leftmost 3x3 matrix
-                    return K
-            except ValueError:
-                continue
-            
-    raise ValueError(f"Could not extract 12 valid projection matrix values from {calib_file_path}")
-
-
-# =========================================================================
-# 2. FILE PATH AND INITIALIZATION SETUP
-# =========================================================================
-basedir = '/home/master/myspace/projects/dataset_kitti/sequences/00'
-image_dir = os.path.join(basedir, 'image_0')
-calib_file = os.path.join(basedir, 'calib.txt')
-
-image_files = sorted(glob.glob(os.path.join(image_dir, '*.png')))
+image_files = sorted(glob.glob(os.path.join(sequence_dir, '*.png')))
 if len(image_files) == 0:
-    raise FileNotFoundError(f"No images found in {image_dir}.")
+    raise FileNotFoundError(f"No images found in {sequence_dir}.")
 
-try:
-    K = load_kitti_calib(calib_file)
-    print("Successfully loaded KITTI Calibration Matrix K:\n", K)
-except Exception as e:
-    print("Calib file parsing failed. Using hardcoded KITTI baseline matrix.")
-    K = np.array([[718.856,   0.0,   607.1928],
-                  [  0.0,   718.856, 185.2157],
-                  [  0.0,     0.0,     1.0]], dtype=np.float32)
+P0, P1, baseline = load_kitti_calib()
+K = np.ascontiguousarray(P0[:3, :3], dtype=np.float64)
 
 min_features_thresh = 1500  
 lk_params = dict(winSize=(21, 21), maxLevel=3,

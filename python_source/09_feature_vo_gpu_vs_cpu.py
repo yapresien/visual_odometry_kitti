@@ -3,6 +3,43 @@ from scipy.spatial import cKDTree
 
 import vo_config as cfg
 
+from vo_config import image_0_dir, image_1_dir
+from vo_config import (
+    BASEDIR,
+    CALIB_FILE,
+    GT_POSES_FILE,
+    NUM_DISP,
+    P1_SGBM,
+    P2_SGBM,
+    UNIQUENESS,
+    BLOCK_SIZE,
+    LK_WIN,
+    LK_LEVELS,
+    LK_ITERS,
+    LK_EPS,
+    Z_MIN,
+    Z_MAX,
+    RANSAC_ITERS,
+    RANSAC_REPROJ,
+    RANSAC_CONF,
+    RANSAC_FLAGS,
+    MERGE_THRESHOLD,
+    POOL_MIN_POINTS,
+    USE_Y_CLAMP,
+)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# OUTPUT FLAGS
+# ═══════════════════════════════════════════════════════════════════════════
+MAX_FRAMES     = None
+SHOW_TIMING    = True
+SHOW_DISP      = False
+SHOW_POOL      = False
+USE_Y_CLAMP    = False
+RENDER_EVERY_N = 1        # 1 = every frame; 5 = skip 4 (faster, fewer visuals)
+
+
 # Environment overrides for testing (no effect on normal runs)
 _env_max = os.environ.get("VO_MAX_FRAMES")
 if _env_max:
@@ -22,71 +59,74 @@ if os.environ.get("VO_FORCE_CPU"):
 
 ANY_GPU = USE_GPU_DETECTOR or USE_GPU_SGBM or USE_GPU_LK
 
-
-# ═══════════════════════════════════════════════════════════════════════════
-# OUTPUT FLAGS
-# ═══════════════════════════════════════════════════════════════════════════
-MAX_FRAMES     = None
-SHOW_TIMING    = True
-SHOW_DISP      = False
-SHOW_POOL      = False
-USE_Y_CLAMP    = False
-RENDER_EVERY_N = 1        # 1 = every frame; 5 = skip 4 (faster, fewer visuals)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# ACCURACY CONSTANTS
-# ═══════════════════════════════════════════════════════════════════════════
-NUM_DISP        = cfg.NUM_DISP
-P1_SGBM         = cfg.P1_SGBM
-P2_SGBM         = cfg.P2_SGBM
-UNIQUENESS      = cfg.UNIQUENESS
-BLOCK_SIZE      = cfg.BLOCK_SIZE
-LK_WIN          = cfg.LK_WIN
-LK_LEVELS       = cfg.LK_LEVELS
-LK_ITERS        = cfg.LK_ITERS
-LK_EPS          = cfg.LK_EPS
-Z_MIN           = cfg.Z_MIN
-Z_MAX           = cfg.Z_MAX
-RANSAC_ITERS    = cfg.RANSAC_ITERS
-RANSAC_REPROJ   = cfg.RANSAC_REPROJ
-RANSAC_CONF     = cfg.RANSAC_CONF
-RANSAC_FLAGS    = cfg.RANSAC_FLAGS
-MERGE_THRESHOLD = cfg.MERGE_THRESHOLD
-POOL_MIN_POINTS = cfg.POOL_MIN_POINTS
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# PATHS + CALIB
-# ════════════════════════════════════
-BASEDIR       = cfg.BASEDIR
-CALIB_FILE = cfg.CALIB_FILE
-GT_POSES_FILE = cfg.GT_POSES_FILE
-
-def load_kitti_calib(path):
-    with open(path) as f:
+def load_kitti_stereo_calib():
+    """
+    Parses calib.txt to extract the Intrinsic Matrix K and the baseline distance (b).
+    For KITTI, baseline is derived from the horizontal shift in projection matrix P1.
+    """
+    if not os.path.exists(CALIB_FILE):
+        raise FileNotFoundError(f"Calibration file not found at: {CALIB_FILE}")
+    
+    with open(CALIB_FILE, 'r') as f:
         lines = f.readlines()
-    P0 = P1 = None
+        
+    P0, P1 = None, None
     for line in lines:
         parts = line.strip().split()
-        if not parts: continue
+        if len(parts) == 0: continue
         if parts[0].startswith('P0'):
             P0 = np.array([float(x) for x in parts[1:13]], dtype=np.float32).reshape(3, 4)
         elif parts[0].startswith('P1'):
             P1 = np.array([float(x) for x in parts[1:13]], dtype=np.float32).reshape(3, 4)
-    if P0 is None or P1 is None: raise ValueError("P0/P1 missing")
-    return P0[:, :3], abs(P1[0, 3] - P0[0, 3]) / P0[0, 0]
+
+    if P0 is None or P1 is None:
+        raise ValueError("Could not find projection matrices P0 and P1 in calib file.")
+        
+    K = P0[:, :3]
+    # Baseline (b) in meters = absolute horizontal translation shift / focal length
+    focal_length = P0[0, 0]
+    baseline = abs(P1[0, 3] - P0[0, 3]) / focal_length
+    
+    return K, baseline
 
 
-K, baseline = load_kitti_calib(CALIB_FILE)
-fx, fy, cx, cy = K[0, 0], K[1, 1], K[0, 2], K[1, 2]
+# ─── ASYNC FRAME LOADER ────────────────────────────────────────────────────
+def frame_loader(left_paths, right_paths, out_q, stop_ev):
+    """Background thread: reads (left, right) pairs, pushes to queue."""
+    for l_path, r_path in zip(left_paths, right_paths):
+        if stop_ev.is_set():
+            return
+        l_img = cv2.imread(l_path, cv2.IMREAD_GRAYSCALE)
+        r_img = cv2.imread(r_path, cv2.IMREAD_GRAYSCALE)
+        # Putt with timeout loop so we exit cleanly if the main loop breaks
+        while not stop_ev.is_set():
+            try:
+                out_q.put((l_img, r_img), timeout=0.1)
+                break
+            except queue.Full:
+                continue
 
-img0_files = sorted(glob.glob(os.path.join(BASEDIR, 'image_0', '*.png')))
-img1_files = sorted(glob.glob(os.path.join(BASEDIR, 'image_1', '*.png')))
-assert img0_files and img1_files
+img0_files = sorted(glob.glob(os.path.join(image_0_dir, '*.png')))
+img1_files = sorted(glob.glob(os.path.join(image_1_dir, '*.png')))
+
+if len(img0_files) == 0 or len(img1_files) == 0:
+    raise FileNotFoundError("Could not find sequential frames inside image_0 or image_1.")
+
+K, baseline = load_kitti_stereo_calib()
+fx, fy = K[0, 0], K[1, 1]
+cx, cy = K[0, 2], K[1, 2]
+print(f"Successfully loaded Stereo Config.\nBaseline: {baseline:.4f} meters\nIntrinsic Matrix K:\n{K}")
+
+print("[DEBUG INIT] Initializing Windows and GPU Device Engine instances...")
+cv2.namedWindow("KITTI Stereo Tracking Stream", cv2.WINDOW_AUTOSIZE)
+cv2.namedWindow("Stereo Trajectory Map", cv2.WINDOW_AUTOSIZE)
 
 gt_poses = np.loadtxt(GT_POSES_FILE).reshape(-1, 3, 4)
-gt_xyz   = gt_poses[:, :, 3]
+gt_xyz = gt_poses[:, :, 3]
+print(f"[GT] loaded {len(gt_poses)} poses, "
+      f"step0={np.linalg.norm(gt_xyz[1]-gt_xyz[0]):.3f}m, "
+      f"path={np.linalg.norm(gt_xyz[-1]-gt_xyz[0]):.1f}m")
+
 
 print(f"[INIT] baseline={baseline:.4f}m  "
       f"det={'GPU' if USE_GPU_DETECTOR else 'CPU'}  "

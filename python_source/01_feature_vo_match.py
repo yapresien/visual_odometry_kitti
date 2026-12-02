@@ -2,22 +2,18 @@ import cv2
 import numpy as np
 import os
 
+import os
+import cv2
+from vo_config import sequence_dir
+
 # 1. Initialize the ORB Detector
 min_features_needed = 1000
 detector = cv2.ORB_create(nfeatures=3000)
 bf_matcher = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
 
-basedir = '/home/master/myspace/projects/dataset_kitti'
-
-# Specify the dataset to load
-sequence = '00'
-
-# --- Detect what is actually available on disk -----------------------------
-seq_dir = os.path.join(basedir, 'sequences', sequence)
-
-# Load consecutive grayscale driving frames from KITTI sequence
-img1 = cv2.imread(os.path.join(seq_dir, 'image_0', '000000.png'), cv2.IMREAD_GRAYSCALE)
-img2 = cv2.imread(os.path.join(seq_dir, 'image_0', '000001.png'), cv2.IMREAD_GRAYSCALE)
+# Load consecutive grayscale driving frames from KITTI sequence (validated by vo_config)
+img1 = cv2.imread(os.path.join(sequence_dir, '000000.png'), cv2.IMREAD_GRAYSCALE)
+img2 = cv2.imread(os.path.join(sequence_dir, '000001.png'), cv2.IMREAD_GRAYSCALE)
 
 # 2. Detect and Compute Features
 kp1, des1 = detector.detectAndCompute(img1, None)
