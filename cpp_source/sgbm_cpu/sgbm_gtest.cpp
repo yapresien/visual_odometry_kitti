@@ -8,7 +8,7 @@
 #include <algorithm>
 
 #include "helper_sgbm.hpp"
-#include "sgbm_cpu.hpp"
+#include "sgbm_cpu.h"
 #include <gtest/gtest.h>
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -17,7 +17,7 @@
 #include <iostream>
 #include <vector>
 
-#include "sgbm_cpu.hpp"
+#include "sgbm_cpu.h"
 
 namespace {
 

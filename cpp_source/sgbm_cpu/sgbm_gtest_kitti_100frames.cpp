@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "sgbm_cpu.hpp"
+#include "sgbm_cpu.h"
 
 namespace {
 

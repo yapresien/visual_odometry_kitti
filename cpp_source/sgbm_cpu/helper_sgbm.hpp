@@ -8,7 +8,7 @@
 // #include <opencv2/cudaoptflow.hpp>
 // #include <opencv2/cudaimgproc.hpp>
 
-#include "sgbm_cpu.hpp"
+#include "sgbm_cpu.h"
 
 const std::string KITTI_LEFT = "/home/master/myspace/projects/dataset_kitti/sequences/04/image_0/000000.png";
 const std::string KITTI_RIGHT = "/home/master/myspace/projects/dataset_kitti/sequences/04/image_1/000000.png";
