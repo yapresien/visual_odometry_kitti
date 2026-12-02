@@ -218,13 +218,33 @@ int main(int argc, char** argv) {
     // ── GT ──────────────────────────────────────────────────────────────────
     std::vector<cv::Vec3d> gt_xyz;
     {
-        std::ifstream f(GT_POSES_FILE);
-        std::string line;
-        while (std::getline(f, line)) {
-            std::istringstream ss(line);
-            double v[12]; for (double& x : v) ss >> x;
-            gt_xyz.emplace_back(v[3], v[7], v[11]);
+      std::ifstream f(GT_POSES_FILE);
+      if (!f) 
+      {
+        // Deduce "<kitti_root>/poses/<seq>.txt" from seqDir
+        namespace fs = std::filesystem;
+        fs::path sp = fs::path(seqDir).lexically_normal();
+        if (sp.filename().empty()) {
+          sp = sp.parent_path();
         }
+        const fs::path gtPath = sp.parent_path().parent_path() / "poses" / (sp.filename().string() + ".txt");
+
+        if (gt_xyz.empty() && fs::is_regular_file(gtPath)) {
+          std::ifstream gf(gtPath);
+          double m[12];
+          while (gf >> m[0] >> m[1] >> m[2] >> m[3] >> m[4] >> m[5] >> m[6] >> m[7] >> m[8] >> m[9] >> m[10] >> m[11]) {
+            gt_xyz.emplace_back(m[3], m[7], m[11]);
+          }
+          std::cout << "[INFO] Loaded " << gt_xyz.size() << " GT poses from " << gtPath.string() << "\n";
+        }
+      }
+      std::string line;
+      while (std::getline(f, line)) {
+        std::istringstream ss(line);
+        double v[12];
+        for (double& x : v) ss >> x;
+        gt_xyz.emplace_back(v[3], v[7], v[11]);
+      }
     }
 
     std::cout << "[INIT] baseline=" << baseline << "m  "
@@ -520,29 +540,103 @@ int main(int argc, char** argv) {
         if (frame_idx % RENDER_EVERY_N == 0) {
             cv::Mat side;
             cv::hconcat(prev_l_mat, prev_r_mat, side);
-            cv::Mat img; cv::cvtColor(side, img, cv::COLOR_GRAY2BGR);
-            for (auto& p : good_curr)
-                cv::circle(img, p, 2, cv::Scalar(0,255,0), -1);
-            cv::imshow("KITTI Stereo Tracking", img);
+            cv::Mat img;
+            cv::cvtColor(side, img, cv::COLOR_GRAY2BGR);
+            for (const auto& p : good_curr) {
+                cv::circle(img, p, 2, cv::Scalar(0, 255, 0), -1);
+            }
 
-            double x_coord = t_global.at<double>(0,0);
-            double z_coord = t_global.at<double>(2,0);
+            // ── Live statistics HUD overlay on the right stereo frame (x >= w) ──
+            const double x_coord = t_global.at<double>(0, 0);
+            const double y_coord = t_global.at<double>(1, 0);
+            const double z_coord = t_global.at<double>(2, 0);
+
+            const double stereo_ms  = stage_times["stereo"].empty() ? 0.0 : stage_times["stereo"].back();
+            const double lk_ms      = stage_times["lk"].empty()     ? 0.0 : stage_times["lk"].back();
+            const double pnp_ms     = stage_times["pnp"].empty()    ? 0.0 : stage_times["pnp"].back();
+            const double elapsed_ms = msSince(t_frame);
+            const double inst_fps   = 1000.0 / std::max(elapsed_ms, 1e-3);
+
+            std::string backend_str = "CPU (SGBM)";
+            if (hip_sgbm) backend_str = "ROCm HIP (gfx1102)";
+            else if (cl_sgbm) backend_str = "OpenCL (gfx1102)";
+
+            char gt_err_buf[32] = "N/A";
+            if (frame_idx < static_cast<int>(gt_xyz.size())) {
+                const double dx = x_coord - gt_xyz[frame_idx][0];
+                const double dy = y_coord - gt_xyz[frame_idx][1];
+                const double dz = z_coord - gt_xyz[frame_idx][2];
+                std::snprintf(gt_err_buf, sizeof(gt_err_buf), "%.2f m", std::sqrt(dx*dx + dy*dy + dz*dz));
+            }
+
+            char line0[96], line1[96], line2[96], line3[96], line4[96], line5[96];
+            std::snprintf(line0, sizeof(line0), "Backend : %s", backend_str.c_str());
+            std::snprintf(line1, sizeof(line1), "Frame   : %04d", frame_idx);
+            std::snprintf(line2, sizeof(line2), "FPS     : %5.1f FPS (%4.1f ms)", inst_fps, elapsed_ms);
+            std::snprintf(line3, sizeof(line3), "Timings : Stereo %.1fms | LK %.1fms | PnP %.1fms", stereo_ms, lk_ms, pnp_ms);
+            std::snprintf(line4, sizeof(line4), "Tracks  : %zu active (Pool: %zu)", good_curr.size(), pts_prev.size());
+            std::snprintf(line5, sizeof(line5), "Pose XZ : (%+.1f m, %+.1f m) | GT Err: %s", x_coord, z_coord, gt_err_buf);
+            const std::vector<std::string> hud_lines = {line0, line1, line2, line3, line4, line5};
+
+            const int font = cv::FONT_HERSHEY_SIMPLEX;
+            const double f_scale = 0.92;
+            const int thick = 2;
+            const int line_h = 38;
+            const int pad_x = 18;
+            const int pad_y = 16;
+
+            int max_tw = 0;
+            int baseline_px = 0;
+            for (const auto& s : hud_lines) {
+                const cv::Size sz = cv::getTextSize(s, font, f_scale, thick, &baseline_px);
+                max_tw = std::max(max_tw, sz.width);
+            }
+            const int box_w = max_tw + 2 * pad_x;
+            const int box_h = static_cast<int>(hud_lines.size()) * line_h + pad_y;
+
+            const int hx0 = w + 16;
+            const int hy0 = 14;
+            const int hx1 = std::min(img.cols - 8, hx0 + box_w);
+            const int hy1 = std::min(img.rows - 8, hy0 + box_h);
+
+            if (hx1 > hx0 && hy1 > hy0) {
+                cv::Mat roi = img(cv::Rect(hx0, hy0, hx1 - hx0, hy1 - hy0));
+                cv::Mat dark(roi.size(), roi.type(), cv::Scalar(0, 0, 0));
+                cv::addWeighted(dark, 0.65, roi, 0.35, 0.0, roi);
+                cv::rectangle(img, cv::Point(hx0, hy0), cv::Point(hx1, hy1), cv::Scalar(0, 220, 120), 2);
+
+                for (size_t row_i = 0; row_i < hud_lines.size(); ++row_i) {
+                    const int ty = hy0 + pad_y + static_cast<int>(row_i + 1) * line_h - 8;
+                    const cv::Scalar t_col = (row_i == 0 || row_i == 2)
+                                                 ? cv::Scalar(0, 255, 160)
+                                                 : cv::Scalar(245, 245, 245);
+                    cv::putText(img, hud_lines[row_i], cv::Point(hx0 + pad_x, ty),
+                                font, f_scale, t_col, thick, cv::LINE_AA);
+                }
+            }
+
+            // ── Scale preview window to 1/4 area (0.5x linear) ──
+            cv::Mat img_quarter;
+            cv::resize(img, img_quarter, cv::Size(), 0.5, 0.5, cv::INTER_AREA);
+            cv::imshow("KITTI Stereo Tracking", img_quarter);
+
             cv::circle(map_canvas,
-                { (int)(-x_coord*0.5) + 300, (int)(z_coord*0.5) + 100 },
-                2, cv::Scalar(0,165,255), -1);
+                { static_cast<int>(-x_coord * 0.5) + 300, static_cast<int>(z_coord * 0.5) + 100 },
+                2, cv::Scalar(0, 165, 255), -1);
 
-            int gStart = std::max(1, gt_drawn_upto + 1);
-            int gEnd   = std::min(frame_idx + 1, (int)gt_xyz.size());
+            const int gStart = std::max(1, gt_drawn_upto + 1);
+            const int gEnd   = std::min(frame_idx + 1, static_cast<int>(gt_xyz.size()));
             for (int g = gStart; g < gEnd; ++g) {
-                cv::Point p1{ (int)(-gt_xyz[g-1][0]*0.5)+300, (int)(gt_xyz[g-1][2]*0.5)+100 };
-                cv::Point p2{ (int)(-gt_xyz[g  ][0]*0.5)+300, (int)(gt_xyz[g  ][2]*0.5)+100 };
-                cv::line(map_canvas, p1, p2, cv::Scalar(0,0,255), 1);
+                const cv::Point p1{ static_cast<int>(-gt_xyz[g-1][0] * 0.5) + 300, static_cast<int>(gt_xyz[g-1][2] * 0.5) + 100 };
+                const cv::Point p2{ static_cast<int>(-gt_xyz[g  ][0] * 0.5) + 300, static_cast<int>(gt_xyz[g  ][2] * 0.5) + 100 };
+                cv::line(map_canvas, p1, p2, cv::Scalar(0, 0, 255), 1);
             }
             cv::imshow("Stereo Trajectory Map", map_canvas);
             gt_drawn_upto = frame_idx;
 
             if ((cv::waitKey(1) & 0xFF) == 'q') {
-                std::cout << "[EXIT] 'q'\n"; break;
+                std::cout << "[EXIT] 'q'\n";
+                break;
             }
         }
         stage_times["render"].push_back(msSince(t));
