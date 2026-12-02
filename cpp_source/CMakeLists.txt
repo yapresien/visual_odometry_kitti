@@ -6,35 +6,23 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_BUILD_TYPE Release)
 
 find_package(OpenCV REQUIRED)
-find_package(OpenCL REQUIRED)
 find_package(Threads REQUIRED)
 
-include(CheckIncludeFileCXX)
-
-check_include_file_cxx(
-    opencv2/cudafeatures2d.hpp
-    HAVE_OPENCV_CUDAFEATURES2D
-)
-
-
-if(HAVE_OPENCV_CUDAFEATURES2D)
-    include_directories(${OpenCV_INCLUDE_DIRS}  
-                        ${CMAKE_CURRENT_SOURCE_DIR}
-                        /usr/include
-                        )
-    add_executable(kitti_vo_cuda main_cuda.cpp )
-    target_link_libraries(kitti_vo_cuda ${OpenCV_LIBS} Threads::Threads)
-    target_compile_definitions(
-        sgbm_opencl
-        PRIVATE
-        HAVE_OPENCV_CUDAFEATURES2D=1
-    )
-
-    target_compile_definitions(
-        sgbm_opencl_gtest
-        PRIVATE
-        HAVE_OPENCV_CUDAFEATURES2D=1
-    )
-endif()
-add_subdirectory(opencl_sgbm)
 add_subdirectory(sgbm_cpu)
+# 1. Guard opencl_sgbm with OpenCL (not ROCm)
+find_package(OpenCL QUIET)
+if(OpenCL_FOUND)
+    add_subdirectory(opencl_sgbm)
+endif()
+
+# 2. Guard sgbm_cuda with OpenCV CUDA stereo/imgproc headers
+include(CheckIncludeFileCXX)
+set(CMAKE_REQUIRED_INCLUDES ${OpenCV_INCLUDE_DIRS})
+check_include_file_cxx("opencv2/cudastereo.hpp" HAVE_OPENCV_CUDASTEREO)
+
+if(HAVE_OPENCV_CUDASTEREO)
+    include_directories(${OpenCV_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR})
+    add_subdirectory(sgbm_cuda)
+else()
+    message(WARNING "OpenCV in ${OpenCV_DIR} was built WITHOUT CUDA modules — skipping sgbm_cuda")
+endif()

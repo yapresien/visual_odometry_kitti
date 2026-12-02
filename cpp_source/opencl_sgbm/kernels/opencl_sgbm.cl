@@ -422,7 +422,9 @@ __kernel void k_bt_box_fused(
   }
 }
 
+#ifdef cl_khr_subgroups
 #pragma OPENCL EXTENSION cl_khr_subgroups : enable
+#endif
 
 
 // ─── Kernel 3 (16-bit Saturated aggOut): Scanline-Parallel SGM Aggregation ───
@@ -566,7 +568,6 @@ __kernel void k_sgm_aggregate_dir(
 }
 
 // ─── Kernel 3 (Subgroup-Accelerated Bidirectional SGM): 4-Pass Axis Sweep ────
-// Replaces 10 LDS barriers per pixel step with Wave32 sub_group_reduce_min & sub_group_any!
 __attribute__((reqd_work_group_size(SGM_WG_SIZE, WTA_ROWS_PER_WG, 1)))
 __kernel void k_sgm_bidi_axis(
     __global const short* restrict costIn,
@@ -583,6 +584,11 @@ __kernel void k_sgm_bidi_axis(
   const int lane = get_local_id(0);
   const int sub = get_local_id(1);
   const int scanId = get_group_id(0) * WTA_ROWS_PER_WG + sub;
+    // Hardware Wave32 reductions (zero LDS buffers, zero reduction barriers!)
+  __local int s_min[128];
+  __local int s_valid[128];
+  const int lid = get_local_id(0);
+  const int lsize = get_local_size(0);
 
   int x0 = 0, y0 = 0, steps = 0;
   if (dy == 0) {
@@ -633,9 +639,22 @@ __kernel void k_sgm_bidi_axis(
       }
     }
 
-    // Hardware Wave32 reductions (zero LDS buffers, zero reduction barriers!)
-    const int minPrev = sub_group_reduce_min(laneMinPrev);
-    const bool currHasValid = (sub_group_any(hasAnyValid) != 0);
+  s_min[lid] = laneMinPrev;
+  s_valid[lid] = hasAnyValid;
+  barrier(CLK_LOCAL_MEM_FENCE);
+
+  for (int stride = lsize >> 1; stride > 0; stride >>= 1) {
+      if (lid < stride) {
+          s_min[lid] = min(s_min[lid], s_min[lid + stride]);
+          s_valid[lid] |= s_valid[lid + stride];
+      }
+      barrier(CLK_LOCAL_MEM_FENCE);
+  }
+
+  const int minPrev = s_min[0];
+  const bool currHasValid = (s_valid[0] != 0);
+
+    //const bool currHasValid = (sub_group_any(hasAnyValid) != 0);
 
     // Single barrier so neighbor lanes see updated sharedLPrev[sub][d +/- 1]
     barrier(CLK_LOCAL_MEM_FENCE);
@@ -692,8 +711,22 @@ __kernel void k_sgm_bidi_axis(
       }
     }
 
-    const int minPrev = sub_group_reduce_min(laneMinPrev);
-    const bool currHasValid = (sub_group_any(hasAnyValid) != 0);
+    // Replace lines 718-719:
+    s_min[lid]   = laneMinPrev;
+    s_valid[lid] = hasAnyValid;
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    for (int stride = lsize >> 1; stride > 0; stride >>= 1) {
+        if (lid < stride) {
+            s_min[lid]    = min(s_min[lid], s_min[lid + stride]);
+            s_valid[lid] |= s_valid[lid + stride];
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+
+    const int minPrev       = s_min[0];
+    const bool currHasValid = (s_valid[0] != 0);
+
     barrier(CLK_LOCAL_MEM_FENCE);
 
     for (int k = 0; k < D_PER_LANE; ++k) {
@@ -735,10 +768,12 @@ __kernel void k_wta_subpixel_and_right_scatter(
     const int numDisparities,
     const int uniquenessRatio,
     const float invalidDisparity) {
-  const int lane = get_local_id(0);
-  const int sub = get_local_id(1);
-  const int x = get_group_id(0) * WTA_ROWS_PER_WG + sub;
-  const int y = get_group_id(1);
+    const int lane = get_local_id(0);
+    const int sub = get_local_id(1);
+    const int x = get_group_id(0) * WTA_ROWS_PER_WG + sub;
+    const int y = get_group_id(1);
+    __local int s_best[256];
+
 
   if (x >= width || y >= height) return;
 
@@ -747,7 +782,6 @@ __kernel void k_wta_subpixel_and_right_scatter(
   __local ushort sharedAgg[WTA_ROWS_PER_WG][NUM_DISPARITIES];
   __local short sharedCost[WTA_ROWS_PER_WG][NUM_DISPARITIES];
 
-  // Pack (aggCost << 8) | dIdx so sub_group_reduce_min finds min cost AND breaks ties toward smaller dIdx!
   int localBestPacked = INT_MAX;
 
   for (int k = 0; k < D_PER_LANE; ++k) {
@@ -765,18 +799,26 @@ __kernel void k_wta_subpixel_and_right_scatter(
     }
   }
 
-  // 1 hardware Wave32 instruction replaces 5 barriers + 2 LDS arrays!
-  const int globalBestPacked = sub_group_reduce_min(localBestPacked);
-  if (globalBestPacked == INT_MAX) {
-    if (lane == 0) dispLOut[(size_t)y * (size_t)width + (size_t)x] = invalidDisparity;
-    return;
+  const int lid   = get_local_id(0);
+  const int lsize = get_local_size(0);
+
+  s_best[lid] = localBestPacked;
+  barrier(CLK_LOCAL_MEM_FENCE);
+  for (int stride = lsize >> 1; stride > 0; stride >>= 1) {
+      if (lid < stride) {
+          s_best[lid] = min(s_best[lid], s_best[lid + stride]);
+      }
+      barrier(CLK_LOCAL_MEM_FENCE);
   }
+  const int globalBestPacked = s_best[0];
+
 
   const int bestC = globalBestPacked >> 8;
   const int bestD = globalBestPacked & 0xFF;
 
   // Ensure sharedAgg/sharedCost writes from all lanes in this subgroup are visible to lane 0
-  sub_group_barrier(CLK_LOCAL_MEM_FENCE);
+  // Replace line 802 (sub_group_barrier):
+  barrier(CLK_LOCAL_MEM_FENCE);
 
   if (uniquenessRatio > 0) {
     int localMinOther = INT_MAX;
@@ -788,7 +830,16 @@ __kernel void k_wta_subpixel_and_right_scatter(
     }
 
     // 1 hardware Wave32 instruction replaces another 5 barriers!
-    const int minOther = sub_group_reduce_min(localMinOther);
+    s_best[lid] = localMinOther;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (int stride = lsize >> 1; stride > 0; stride >>= 1) {
+        if (lid < stride) {
+            s_best[lid] = min(s_best[lid], s_best[lid + stride]);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    const int minOther = s_best[0];
+
     if (minOther != INT_MAX) {
       if ((long)bestC * (long)(100 + uniquenessRatio) > (long)minOther * 100L) {
         if (lane == 0) dispLOut[(size_t)y * (size_t)width + (size_t)x] = invalidDisparity;

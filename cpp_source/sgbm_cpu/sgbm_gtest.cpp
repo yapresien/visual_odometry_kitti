@@ -1,23 +1,18 @@
 #include <gtest/gtest.h>
 
-#include <cassert>
-#include <iostream>
-#include <opencv2/core/cuda.hpp>
-#include <opencv2/opencv.hpp>
-#include <random>
 #include <algorithm>
-
-#include "helper_sgbm.hpp"
-#include "sgbm_cpu.hpp"
-#include <gtest/gtest.h>
-#include <opencv2/calib3d.hpp>
-#include <opencv2/imgcodecs.hpp>
-
+#include <cassert>
 #include <cmath>
 #include <iostream>
+#include <opencv2/calib3d.hpp>
+#include <opencv2/core/cuda.hpp>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/opencv.hpp>
+#include <random>
 #include <vector>
 
-#include "sgbm_cpu.hpp"
+#include "helper_sgbm.hpp"
+#include "sgbm_cpu.h"
 
 namespace {
 
@@ -32,11 +27,8 @@ struct DisparityMetrics {
   double bad3pxRate = 0.0;  // % of mutually valid pixels with |err| > 3.0 px (KITTI metric)
   double maxErr = 0.0;
 };
-DisparityMetrics compareDisparityMaps(
-    const std::vector<float>& cpuDisp,
-    const cv::Mat& ocvDisp16S,
-    int minDisparity,
-    int borderMargin = 0) {
+
+DisparityMetrics compareDisparityMaps(const std::vector<float>& cpuDisp, const cv::Mat& ocvDisp16S, int minDisparity, int borderMargin = 0) {
   DisparityMetrics m;
   const int width = ocvDisp16S.cols;
   const int height = ocvDisp16S.rows;
@@ -83,22 +75,14 @@ DisparityMetrics compareDisparityMaps(
 }
 
 // Helper to synthesize a textured stereo pair with exact known integer shift
-void makeSyntheticStereoPair(
-    int width,
-    int height,
-    int trueShift,
-    std::vector<uint8_t>& left,
-    std::vector<uint8_t>& right) {
+void makeSyntheticStereoPair(int width, int height, int trueShift, std::vector<uint8_t>& left, std::vector<uint8_t>& right) {
   left.resize(static_cast<size_t>(width) * height);
   right.resize(static_cast<size_t>(width) * height);
 
   for (int y = 0; y < height; ++y) {
     for (int x = 0; x < width; ++x) {
       // Multi-frequency sinusoidal + checkerboard texture so Sobel & BT have rich signal
-      double val = 128.0
-                 + 50.0 * std::sin(x * 0.17) * std::cos(y * 0.13)
-                 + 35.0 * std::sin((x + y) * 0.31)
-                 + (((x / 4 + y / 4) % 2 == 0) ? 20.0 : -20.0);
+      double val = 128.0 + 50.0 * std::sin(x * 0.17) * std::cos(y * 0.13) + 35.0 * std::sin((x + y) * 0.31) + (((x / 4 + y / 4) % 2 == 0) ? 20.0 : -20.0);
       uint8_t px = static_cast<uint8_t>(std::max(0.0, std::min(255.0, val)));
       left.at(static_cast<size_t>(y) * width + x) = px;
     }
@@ -113,12 +97,6 @@ void makeSyntheticStereoPair(
 }
 
 }  // namespace
-
-
-TEST(HelloTest, BasicAssertions) {
-  EXPECT_STRNE("hello", "world");
-  EXPECT_EQ(7 * 6, 42);
-}
 
 TEST(SgbmPrefilter, PreservesNegativeSign) {
   sgbm::Params p;
@@ -217,9 +195,8 @@ TEST(SgbmPrefilter, NotAbsoluteValue) {
 }
 
 TEST(SgbmPrefilter, MatchesOpenCvXSobel) {
-
-  cv::Mat left = cv::imread(KITTI_LEFT, cv::IMREAD_GRAYSCALE);
-
+  const std::string seqDir = resolveKittiSeqDir();
+  cv::Mat left = cv::imread(seqDir + "/image_0/000000.png", cv::IMREAD_GRAYSCALE);
   assert(!left.empty());
 
   sgbm::Params p;
@@ -239,9 +216,6 @@ TEST(SgbmPrefilter, MatchesOpenCvXSobel) {
   assert(stats.mae < 1.0);
   assert(stats.mismatches < reference.size() * 0.01);
 }
-
-
-
 
 // ─── Test 1: Synthetic Constant-Shift Accuracy vs. OpenCV ────────────────────
 TEST(SgbmVsOpenCv, SyntheticConstantDisparityMatchesOpenCv) {
@@ -269,11 +243,7 @@ TEST(SgbmVsOpenCv, SyntheticConstantDisparityMatchesOpenCv) {
 
   cv::Mat leftMat(height, width, CV_8UC1, left.data());
   cv::Mat rightMat(height, width, CV_8UC1, right.data());
-  auto ocvSgbm = cv::StereoSGBM::create(
-      p.minDisparity, p.numDisparities, p.blockSize,
-      p.P1, p.P2, p.disp12MaxDiff, p.preFilterCap,
-      p.uniquenessRatio, p.speckleWindowSize, p.speckleRange,
-      cv::StereoSGBM::MODE_HH);
+  auto ocvSgbm = cv::StereoSGBM::create(p.minDisparity, p.numDisparities, p.blockSize, p.P1, p.P2, p.disp12MaxDiff, p.preFilterCap, p.uniquenessRatio, p.speckleWindowSize, p.speckleRange, cv::StereoSGBM::MODE_HH);
 
   cv::Mat ocvDisp16;
   ocvSgbm->compute(leftMat, rightMat, ocvDisp16);
@@ -281,10 +251,7 @@ TEST(SgbmVsOpenCv, SyntheticConstantDisparityMatchesOpenCv) {
   // Exclude left occluded region (x < numDisparities) and block border
   auto metrics = compareDisparityMaps(out.dispL, ocvDisp16, p.minDisparity, p.numDisparities);
 
-  std::cout << "[Synthetic] bothValid=" << metrics.bothValid
-            << " MAE=" << metrics.mae
-            << " RMSE=" << metrics.rmse
-            << " Bad1px=" << metrics.bad1pxRate << "%\n";
+  std::cout << "[Synthetic] bothValid=" << metrics.bothValid << " MAE=" << metrics.mae << " RMSE=" << metrics.rmse << " Bad1px=" << metrics.bad1pxRate << "%\n";
 
   EXPECT_GT(metrics.bothValid, 0u);
   EXPECT_LT(metrics.mae, 0.15);
@@ -295,10 +262,14 @@ TEST(SgbmVsOpenCv, SyntheticConstantDisparityMatchesOpenCv) {
 TEST(SgbmVsOpenCv, KittiFrameMatchesOpenCv) {
   // Update paths to match your local KITTI test image directory
 
-  cv::Mat leftMat = cv::imread(KITTI_LEFT, cv::IMREAD_GRAYSCALE);
-  cv::Mat rightMat = cv::imread(KITTI_RIGHT, cv::IMREAD_GRAYSCALE);
-  if (leftMat.empty() || rightMat.empty()) {
-    GTEST_SKIP() << "KITTI test images not found at " << KITTI_LEFT;
+  const std::string seqDir = resolveKittiSeqDir();
+  cv::Mat leftMat = cv::imread(seqDir + "/image_0/000000.png", cv::IMREAD_GRAYSCALE);
+  if (leftMat.empty()) {
+    GTEST_SKIP() << "KITTI sequence not found at " << seqDir << " (set KITTI_SEQ_DIR or pass --kitti-seqdir=/path/to/sequences/00)";
+  }
+  cv::Mat rightMat = cv::imread(seqDir + "/image_1/000000.png", cv::IMREAD_GRAYSCALE);
+  if (rightMat.empty()) {
+    GTEST_SKIP() << "KITTI test images not found at " << seqDir;
   }
 
   const int width = leftMat.cols;
@@ -321,11 +292,7 @@ TEST(SgbmVsOpenCv, KittiFrameMatchesOpenCv) {
   sgbm::SgbmCpu cpuSgbm(p);
   auto out = cpuSgbm.compute(left, right, width, height);
 
-  auto ocvSgbm = cv::StereoSGBM::create(
-      p.minDisparity, p.numDisparities, p.blockSize,
-      p.P1, p.P2, p.disp12MaxDiff, p.preFilterCap,
-      p.uniquenessRatio, p.speckleWindowSize, p.speckleRange,
-      cv::StereoSGBM::MODE_HH);
+  auto ocvSgbm = cv::StereoSGBM::create(p.minDisparity, p.numDisparities, p.blockSize, p.P1, p.P2, p.disp12MaxDiff, p.preFilterCap, p.uniquenessRatio, p.speckleWindowSize, p.speckleRange, cv::StereoSGBM::MODE_HH);
 
   cv::Mat ocvDisp16;
   ocvSgbm->compute(leftMat, rightMat, ocvDisp16);
