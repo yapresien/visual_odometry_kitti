@@ -1,4 +1,4 @@
-#include "sgbm_cpu.hpp"
+#include "sgbm_cpu.h"
 
 #include <algorithm>
 #include <cmath>
