@@ -13,3 +13,4 @@ python_source/__pycache__/vo_config.cpython-312.pyc
 cpp_source/opencl_sgbm/est_traj.txt
 python_source/est_traj.txt
 python_source/__pycache__/vo_config.cpython-312.pyc
+cpp_source/est_traj.txt

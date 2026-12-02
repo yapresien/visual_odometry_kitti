@@ -26,13 +26,10 @@ add_library(helper_sgbm helper_sgbm.hpp sgbm_cpu.cpp)
 target_link_libraries(helper_sgbm ${OpenCV_LIBS} Threads::Threads)
 
 target_compile_options(helper_sgbm PRIVATE -O3 -march=native -DNDEBUG)
-# or:
-# target_compile_options(helper_sgbm PRIVATE -O0 -g)
+
 add_executable(sgbm_gtest sgbm_gtest.cpp helper_sgbm.hpp sgbm_gtest_kitti_100frames.cpp sgbm_cpu.cpp)
 target_link_libraries(sgbm_gtest helper_sgbm GTest::gtest_main ${OpenCV_LIBS} Threads::Threads)
 target_compile_definitions(sgbm_gtest PRIVATE UNIT_TESTS)
-
-
 
 include(GoogleTest)
 gtest_discover_tests(sgbm_gtest)
