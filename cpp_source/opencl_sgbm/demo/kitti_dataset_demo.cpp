@@ -19,6 +19,10 @@
 #include "opencl_sgbm/opencl_sgbm.h"
 #include "hip_sgbm/hip_sgbm.h"
 
+#include <filesystem>
+#include <fstream>
+#include <cstdio>
+#include <string>
 
 namespace fs = std::filesystem;
 using Clock = std::chrono::high_resolution_clock;
@@ -149,6 +153,44 @@ private:
     std::thread worker_;
     std::atomic<bool> stopped_{false};
 };
+
+static std::string readGpuTelemetry() {
+    namespace fs = std::filesystem;
+    for (const auto& entry : fs::directory_iterator("/sys/class/drm")) {
+        const std::string name = entry.path().filename().string();
+        if (name.rfind("card", 0) != 0 || name.find('-') != std::string::npos) continue;
+
+        const fs::path busyPath = entry.path() / "device" / "gpu_busy_percent";
+        if (!fs::is_regular_file(busyPath)) continue;
+
+        int busyPct = -1;
+        {
+            std::ifstream f(busyPath);
+            f >> busyPct;
+        }
+        if (busyPct < 0) continue;
+
+        uint64_t vramUsedBytes = 0, vramTotalBytes = 0;
+        {
+            std::ifstream fu(entry.path() / "device" / "mem_info_vram_used");
+            std::ifstream ft(entry.path() / "device" / "mem_info_vram_total");
+            fu >> vramUsedBytes;
+            ft >> vramTotalBytes;
+        }
+
+        char buf[64];
+        if (vramTotalBytes > 0) {
+            std::snprintf(buf, sizeof(buf), "%d%% (VRAM %.0f/%.0f MB)",
+                          busyPct,
+                          vramUsedBytes / (1024.0 * 1024.0),
+                          vramTotalBytes / (1024.0 * 1024.0));
+        } else {
+            std::snprintf(buf, sizeof(buf), "%d%%", busyPct);
+        }
+        return std::string(buf);
+    }
+    return "N/A";
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Pipeline
@@ -568,6 +610,13 @@ int main(int argc, char** argv) {
                 const double dz = z_coord - gt_xyz[frame_idx][2];
                 std::snprintf(gt_err_buf, sizeof(gt_err_buf), "%.2f m", std::sqrt(dx*dx + dy*dy + dz*dz));
             }
+            static std::string cached_gpu_str = "N/A";
+            if (frame_idx % 10 == 0 || cached_gpu_str == "N/A") {
+                cached_gpu_str = readGpuTelemetry();
+            }
+
+            char line6[96];
+            std::snprintf(line6, sizeof(line6), "GPU     : %s", cached_gpu_str.c_str());
 
             char line0[96], line1[96], line2[96], line3[96], line4[96], line5[96];
             std::snprintf(line0, sizeof(line0), "Backend : %s", backend_str.c_str());
@@ -576,8 +625,9 @@ int main(int argc, char** argv) {
             std::snprintf(line3, sizeof(line3), "Timings : Stereo %.1fms | LK %.1fms | PnP %.1fms", stereo_ms, lk_ms, pnp_ms);
             std::snprintf(line4, sizeof(line4), "Tracks  : %zu active (Pool: %zu)", good_curr.size(), pts_prev.size());
             std::snprintf(line5, sizeof(line5), "Pose XZ : (%+.1f m, %+.1f m) | GT Err: %s", x_coord, z_coord, gt_err_buf);
-            const std::vector<std::string> hud_lines = {line0, line1, line2, line3, line4, line5};
-
+            const std::vector<std::string> hud_lines = {
+                line0, line1, line2, line3, line4, line5, line6
+            };
             const int font = cv::FONT_HERSHEY_SIMPLEX;
             const double f_scale = 0.92;
             const int thick = 2;
