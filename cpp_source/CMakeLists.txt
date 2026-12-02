@@ -26,3 +26,15 @@ if(HAVE_OPENCV_CUDASTEREO)
 else()
     message(WARNING "OpenCV in ${OpenCV_DIR} was built WITHOUT CUDA modules — skipping sgbm_cuda")
 endif()
+
+# Set the required maintainer/contact info
+set(CPACK_PACKAGE_CONTACT "Your Name <your.email@example.com>")
+
+# Optional: Automatically detect shared library dependencies (like OpenCV, Eigen, etc.)
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+
+# Optional: Explicitly specify DEB generator if you don't want .tar.gz / .sh files too
+set(CPACK_GENERATOR "DEB")
+
+# Must come AFTER all CPACK_ variables
+include(CPack)

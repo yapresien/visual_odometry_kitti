@@ -1,5 +1,6 @@
 build
-cpp_demo_samples/sgbm_cpu/build
+cpp_source/build
+cpp_source/build-pkg
 __pycache__
 pykitti.egg-info/top_level.txt
 pykitti.egg-info/SOURCES.txt
@@ -8,4 +9,7 @@ pykitti.egg-info/PKG-INFO
 pykitti.egg-info/dependency_links.txt
 python_source/__pycache__/*
 python_source/__pycache__/vo_config.cpython-312.pyc
+python_source/__pycache__/vo_config.cpython-312.pyc
+cpp_source/opencl_sgbm/est_traj.txt
+python_source/est_traj.txt
 python_source/__pycache__/vo_config.cpython-312.pyc
